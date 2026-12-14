@@ -956,7 +956,10 @@ function renderAccount(s){
  }
  const actions=el(card,'div','','slotButtons')
  el(actions,'button','备注').onclick=()=>editSlot(s)
- el(actions,'span',s.running?'运行中':'环境 '+s.n)
+ const folder=el(actions,'button','','pathButton30')
+ folder.dataset.slot=s.n
+ folder.onclick=()=>openFolder30(s.n)
+ labelFolder30(folder)
  const refresh=el(actions,'button','刷新')
  refresh.disabled=s.signing||quotaLoading||s.status==='查询中'
  refresh.onclick=()=>readQuota(true,s.n)
@@ -1096,3 +1099,74 @@ safetyReady.then(()=>{
  restoreCx();restoreAg();chatRender();paintQuota();scheduleCx()
  chatMsg('启动仅显示本地快照。点「同步本机」核实账号并更新额度。')
 })
+
+let folderState30={},ready30=false
+const folderDlg30=$('folder30')
+function labelFolder30(button){
+ const info=folderState30[button.dataset.slot]
+ button.disabled=!ready30
+ button.textContent=info?(info.writable?'读写':'只读')+' · '+(hiddenMail?'目录':info.path.split('\\').pop()):'选目录'
+ button.title=info&&!hiddenMail?info.path+' → /workspace':'工作目录'
+}
+function updateLabels30(){
+ document.querySelectorAll('.pathButton30').forEach(labelFolder30)
+}
+async function loadFolders30(){
+ try{
+  folderState30=await invoke('workspaces',{})||{}
+  ready30=true
+  updateLabels30()
+ }catch(e){$('slotInfo').textContent=String(e)}
+}
+$('folders30').onclick=()=>openFolder30(0)
+async function openFolder30(n){
+ if(!ready30)await loadFolders30()
+ if(!ready30)return
+ const old=folderState30[n]
+ let path=old?.path||null,detach=false
+ const box=$('targets30'),write=$('write30'),save=$('save30')
+ box.replaceChildren()
+ $('error30').textContent=''
+ write.checked=!!old?.writable
+ for(let i=1;i<=8;i++){
+  const label=document.createElement('label'),check=document.createElement('input')
+  check.type='checkbox';check.value=String(i);check.checked=i===n
+  const info=folderState30[i]
+  const detail=document.createElement('small')
+  detail.textContent=info?(info.writable?'读写':'只读')+' · '+(hiddenMail?'已选择':info.path.split('\\').pop()):'容器内部'
+  if(info&&!hiddenMail)label.title=info.path
+  label.append(check,'环境 '+i,detail)
+  box.append(label)
+ }
+ const targets=()=>Array.from(box.querySelectorAll(':checked'),c=>Number(c.value))
+ function draw(){
+  $('path30').textContent=detach?'恢复容器内部目录 /home/coach/project':path||'未选择项目目录'
+  write.disabled=!path
+  $('risk30').textContent=detach?'只解除映射，不删除任何文件。':write.checked?'容器可直接修改和删除项目文件。多环境请避免同时编辑同一文件。':'默认只读。请选择不含私密资料的项目子目录。'
+  save.disabled=(!path&&!detach)||!targets().length
+  save.textContent=(detach?'确认解除':'保存')+' · '+targets().length
+ }
+ write.onchange=box.onchange=draw
+ $('clear30').onclick=()=>{path=null;detach=true;write.checked=false;draw()}
+ $('browse30').onclick=async()=>{
+  $('browse30').disabled=true;save.disabled=true
+  try{
+   const chosen=await invoke('pick_workspace',{})
+   if(chosen){path=chosen;detach=false;write.checked=false;$('error30').textContent=''}
+  }catch(e){$('error30').textContent=String(e)}
+  finally{$('browse30').disabled=false;draw()}
+ }
+ $('cancel30').onclick=()=>folderDlg30.close()
+ save.onclick=async()=>{
+  const slots=targets()
+  if(!slots.length||(!path&&!detach))return
+  save.disabled=true
+  try{
+   folderState30=await invoke('save_workspace',{slots,path,writable:write.checked})
+   updateLabels30();folderDlg30.close()
+   $('slotInfo').textContent='环境 '+slots.join('、')+' 的工作目录已更新，下次启动终端生效。'
+  }catch(e){$('error30').textContent=String(e);draw()}
+ }
+ draw();folderDlg30.showModal()
+}
+loadFolders30()

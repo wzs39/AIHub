@@ -12,6 +12,13 @@ with sync_playwright() as pw:
  p.route('**/*',route)
  p.set_default_timeout(3000)
  p.add_init_script("""window.__TAURI__={core:{Channel:class{},invoke:async(k,a={})=>{
+ if(k==='workspaces')return JSON.parse(localStorage.testMounts||'{}')
+ if(k==='pick_workspace')return 'D:'+String.fromCharCode(92)+'演示项目'
+ if(k==='save_workspace'){
+ const data=JSON.parse(localStorage.testMounts||'{}')
+ for(const n of a.slots){if(a.path)data[n]={path:a.path,writable:a.writable};else delete data[n]}
+ localStorage.testMounts=JSON.stringify(data);return data
+ }
  if(k==='status')return {cli:true,ide:true,rows:[]}
  if(k==='safety'||k==='binding_request')return null
  if(a.mode==='holds')return {items:[]}
@@ -24,6 +31,21 @@ with sync_playwright() as pw:
  p.goto('https://localhost/index.html')
  p.click('#refreshUsage')
  p.wait_for_function("document.querySelectorAll('.health29').length===8")
+ p.click('[data-slot="1"]')
+ p.click('#browse30')
+ assert not p.is_checked('#write30')
+ p.check('#targets30 input[value="2"]')
+ p.screenshot(path='dist/folders.png')
+ p.click('#save30')
+ assert '只读' in p.inner_text('[data-slot="2"]')
+ p.click('[data-slot="2"]');p.check('#write30');p.click('#save30')
+ p.reload()
+ p.get_by_text('读写 · 演示项目',exact=True).first.wait_for()
+ assert '只读' in p.inner_text('[data-slot="1"]')
+ p.click('[data-slot="2"]');p.click('#clear30');p.click('#save30')
+ assert p.inner_text('[data-slot="2"]')=='选目录'
+ assert '只读' in p.inner_text('[data-slot="1"]')
+ print('PASS folder picker, sharing, permissions, restore and detach')
  for w,count in [(750,4),(1200,6),(1600,8)]:
   p.set_viewport_size(dict(width=w,height=805))
   p.wait_for_function("document.querySelectorAll('#slotRows .accountCard:not([hidden])').length==="+str(count))

@@ -179,7 +179,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
     std::thread::spawn(move || unsafe {
         if RegisterHotKey(0, 42, 0x4003, 0x48) == 0 {
-            let _ = w.set_title("AIHub 0.29 · Ctrl+Alt+H 已占用");
+            let _ = w.set_title("AIHub 0.30 · Ctrl+Alt+H 已占用");
             return;
         }
         let mut msg = [0usize; 12];

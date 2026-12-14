@@ -1,4 +1,4 @@
-# AIHub 0.29
+# AIHub 0.30
 
 Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启动时只展示缓存，查询由手动操作或未来的额度重置计时触发。不要同时运行旧版本。
 
@@ -35,3 +35,9 @@ Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启�
     cargo test --locked ag_isolation
 
 终端前端包含 xterm.js 和 addon-fit，许可见 ui/xterm.LICENSE 与 ui/fit.LICENSE。Token 格式化逻辑参照 CC Switch。平台图标仅用于标明所支持的工具。
+
+## Windows 工作目录
+
+在 Antigravity 卡片点「选目录」或顶部「工作目录」，使用系统对话框选择项目子目录，勾选环境后保存。默认只读。需要新建或修改文件时，勾选允许读写。只读不阻止项目内容被 CLI 读取，避免选中敏感文件。读写时容器内的删除也会影响 Windows。不要让多个终端同时修改同一个文件。
+配置保存在 %LOCALAPPDATA%/AIHubLite/workspaces.json，仅影响下一次启动的内嵌和外部独立终端。没选目录时保留 /home/coach/project。选择后用 /workspace 访问宿主机目录，原有卷不会被覆盖。可多选共享，也可分开为各环境设置不同权限。解除挂载后请关闭旧终端，重新打开生效。已运行的容器不会被强制更改。暂不支持 UNC、盘符根目录、含逗号的路径。若选择的目录变动或失效，重新选择或解除挂载。
+使用本机已有 aihub-agy:017 镜像时，可运行 cargo test --locked mount_roundtrip 测试中文临时目录的读写和只读权限。

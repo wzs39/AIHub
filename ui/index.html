@@ -24,13 +24,25 @@
 <dialog id="groupDlg"><form method="dialog"><h3>账号分组</h3><input id="groupName" maxlength="24" placeholder="填写分组，留空移出"><button>取消</button> <button value="save" class="primary">保存</button></form></dialog>
 <dialog id="settings29"><h3>工作台工具</h3><label>卡片排序 <select id="sort29"><option value="manual">手动</option><option value="left">最低剩余优先</option><option value="reset">最近重置优先</option><option value="health">需关注优先</option></select></label><p>始终优先显示置顶账号。未知值排在最后。</p>
 <button id="diagnose29">一键诊断</button><pre id="report29"></pre>
-<h3>偏好备份</h3><p>本机每日自动保存外观、排序、字体和提醒设置，保留最近七份，不含账号或登录数据。</p><select id="copies29"></select><button id="backup29">备份</button><button id="restore29">恢复</button><p id="result29"></p><button class="primary" id="done29">完成</button></dialog><dialog id="resources23"><h3>AIHub · Docker 资源</h3><pre id="usage23"></pre><div class="row"><select id="idle29"></select><button id="limit29">节能 0.5 核</button><button id="resume29">解除限速</button></div><p id="cpu29">仅调整所选 AIHub 终端，不停止任务。</p><button id="reload23">刷新</button> <button id="done23">关闭</button></dialog>
+<h3>偏好备份</h3><p>本机每日自动保存外观、排序、字体和提醒设置，保留最近七份，不含账号或登录数据。</p><select id="copies29"></select><button id="backup29">备份</button><button id="restore29">恢复</button><p id="result29"></p><button class="primary" id="done29">完成</button></dialog><dialog id="folder30">
+<h3>工作目录</h3>
+<p>选择 Windows 项目文件夹，终端将从 /workspace 打开。</p>
+<div class="row"><button id="browse30">选择文件夹</button><button id="clear30">解除挂载</button></div>
+<div id="path30"></div>
+<label id="writeLabel30"><input type="checkbox" id="write30">允许读写 Windows 文件</label>
+<p id="risk30"></p>
+<b>应用到以下环境</b>
+<div id="targets30"></div>
+<small>勾选多个环境可共享目录。保存会替换所选环境的目录和权限，现有终端需退出后重新打开。</small>
+<p role="status" id="error30"></p>
+<div class="row"><button id="cancel30">取消</button><button class="end primary" id="save30">保存</button></div>
+</dialog><dialog id="resources23"><h3>AIHub · Docker 资源</h3><pre id="usage23"></pre><div class="row"><select id="idle29"></select><button id="limit29">节能 0.5 核</button><button id="resume29">解除限速</button></div><p id="cpu29">仅调整所选 AIHub 终端，不停止任务。</p><button id="reload23">刷新</button> <button id="done23">关闭</button></dialog>
 <dialog id="console23"><div class="row"><b>独立终端</b><div id="tab23"></div><button id="split29">分屏</button><button id="full29">全屏</button><button id="end23">停止当前</button><button id="back23">返回账号</button></div><div id="panes23"></div><p id="tip23">请在已登录的环境卡片点击「内嵌」。返回账号时终端继续运行。</p></dialog>
 <div id="guard" class="row"><b>账号安全中心</b><strong id="guardTitle" role="alert">检查中</strong><small id="guardInfo"></small><button class="end" id="guardDetails">详情</button><button id="guardAction">立即暂停</button></div>
 <div id="holds" role="alert"></div><dialog id="safetyModal"><h3>账号安全中心</h3><p id="safetyText"></p><small>保护范围包括三个平台的工作台登录、启动、切换和额度查询。外部应用不会被关闭。仅保存平台、原因与时间。</small>
 <div id="resumeBox" hidden><label><input id="verified" type="checkbox"> 我已核实账号状态，确认可以恢复</label><button id="resume" disabled>手动恢复</button></div>
 <button id="guardClose">关闭提示</button></dialog>
-<div id="slotUsage"><div class="row"><img width="23" src="antigravity.svg" alt=""><b>Antigravity</b><span id="totals"></span><button class="end" id="optionsBtn">显示与提醒</button><button id="refreshUsage">刷新额度</button></div><dialog id="quotaPreferences"><form method="dialog"><h3>独立环境 · 显示与提醒</h3><button type="button" id="privacy">隐藏邮箱</button><button type="button" id="autoUsage">到点刷新</button><button type="button" id="alerts">恢复通知</button><button class="primary">完成</button></form></dialog><div id="recovered" role="status"></div><div id="slotInfo"></div><div id="slotRows"></div></div><div id="gemArea"><div class="row"><h2>Gemini</h2><small>独立窗口 · 手记额度</small><button class="end" id="gemPref">切换隐私</button><button id="gemBatch">多开</button><button id="gemAdd" class="primary">＋ 添加账号</button></div>
+<div id="slotUsage"><div class="row"><img width="23" src="antigravity.svg" alt=""><b>Antigravity</b><span id="totals"></span><button class="end" id="folders30">工作目录</button><button id="optionsBtn">显示与提醒</button><button id="refreshUsage">刷新额度</button></div><dialog id="quotaPreferences"><form method="dialog"><h3>独立环境 · 显示与提醒</h3><button type="button" id="privacy">隐藏邮箱</button><button type="button" id="autoUsage">到点刷新</button><button type="button" id="alerts">恢复通知</button><button class="primary">完成</button></form></dialog><div id="recovered" role="status"></div><div id="slotInfo"></div><div id="slotRows"></div></div><div id="gemArea"><div class="row"><h2>Gemini</h2><small>独立窗口 · 手记额度</small><button class="end" id="gemPref">切换隐私</button><button id="gemBatch">多开</button><button id="gemAdd" class="primary">＋ 添加账号</button></div>
 <p id="gemMsg">请在 Gemini 设置 → 使用限额核对账号并记录剩余。不会读取 Antigravity 的额度。</p><div id="gemGrid"></div></div>
 <dialog id="batch24"><h3>同时打开 Gemini</h3><div id="choices24"></div><div class="row"><button id="cancel24">取消</button><button class="end primary" id="open24">打开所选</button></div></dialog><dialog id="gemDlg"><form id="gemForm"><h3>Gemini · 账号与额度</h3><label>账号备注或邮箱<input required maxlength="100" id="gemName"></label><label>Edge 配置<select id="gemProfile" required></select></label>
 <p>新建独立窗口后在官网登录。额度选填，重置时间使用本机时区。</p>
@@ -49,7 +61,7 @@
 <div id="msg" role="status">额度按需查询 · Google 默认使用浏览器自动回调</div>
 <article class="wide"><div class="row"><h3>本机账号 · 额度快照</h3><small>各账号上次查询的快照 · 非实时</small><button class="end" id="currentQuota">更新当前 Google 账号</button></div><div id="board"></div></article>
 <article class="wide" id="tokens"><div class="row"><h3>Codex · Token 明细</h3><button id="refresh">刷新记录</button><small>Codex · 最新会话已完成回合</small><small class="end">输入含缓存 · 本地记录</small></div><div id="rows"></div><div id="coach">Prompt Coach　等待记录</div></article>
-</div><div id="pager"><button id="prev24">‹</button><span id="page24"></span><button id="next24">›</button></div><footer><span id="note">环境名称仅为本机标签，登录状态请单独检查。</span><span class="end">AIHub　/　0.29</span></footer></main>
+</div><div id="pager"><button id="prev24">‹</button><span id="page24"></span><button id="next24">›</button></div><footer><span id="note">环境名称仅为本机标签，登录状态请单独检查。</span><span class="end">AIHub　/　0.30</span></footer></main>
 <dialog id="modal"><form method="dialog"><h3 id="title"></h3><p id="desc"></p><input id="name" maxlength="254" placeholder="环境名称，如个人、工作"><label hidden id="edgebox" style="margin-bottom:14px">绑定配置　<select id="edge"></select></label><div class="row"><button value="cancel">取消</button><button value="save" id="saveOnly" hidden>仅保存</button><button id="dialogOK" value="ok" class="primary end">确定</button></div></form></dialog>
 <dialog id="removeBlank"><form method="dialog"><h3>删除空账号？</h3><b id="removeName"></b><p>仅移除工作台记录，不删除本地文件或退出浏览器。</p><button value="cancel">取消</button> <button value="yes">确认删除</button></form></dialog><dialog id="chatModal"><form id="chatForm"><h3 id="chatTitle"></h3>
 <label>ChatGPT 邮箱<input required type="email" id="chatMail" maxlength="254" autocomplete="off"></label>

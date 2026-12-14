@@ -77,3 +77,21 @@ main{max-width:1850px}
 .org23{top:6px;line-height:1.15;height:22px}
 .org23 button,.org23 .health29{margin:0;line-height:1.1}
 .accountHead>.verified,.accountHead>.pending{top:32px}
+#folder30{width:470px;max-height:88vh;overflow:auto}
+#folder30 p,#folder30 small{line-height:1.55;font-size:12px}
+#folder30 input[type=checkbox]{width:15px;height:15px;margin:0 6px 0 0;vertical-align:middle;accent-color:#39755a}
+#path30{margin:12px 0;background:#638a7515;border-radius:9px;padding:10px;overflow-wrap:anywhere}
+#risk30,#error30{color:#a46b32}
+#targets30{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:9px 0}
+#targets30 label{padding:7px;border-radius:8px;background:#638a7510;font-size:13px;cursor:pointer}
+#targets30 label:has(:checked){box-shadow:inset 0 0 0 1px #66947c}
+#targets30 small{margin-left:21px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slotButtons .pathButton30{flex:1;min-width:52px;max-width:40%;margin-right:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#slotUsage>.row{flex-wrap:wrap}
+@media(max-width:850px){#slotRows .slotButtons button{font-size:11px;padding:5px}}
+#folder30{padding:18px 22px;box-sizing:border-box;max-height:92vh}
+#folder30 h3,#folder30 p,#folder30 .row{margin:8px 0}
+#folder30 #error30:empty{display:none}
+#folder30 .row:last-child{position:sticky;bottom:-18px;background:inherit;padding:10px 0;margin:0}
+#folder30:not(.night *){background:#fffef9}
+#folder30 #targets30 label{padding:5px}

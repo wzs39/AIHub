@@ -337,6 +337,7 @@ fn terminal_check(result: Vec<String>) {
     }
 }
 mod desktop;
+mod workspace;
 fn main() {
     if !desktop::primary_instance() {
         return;
@@ -357,6 +358,9 @@ fn main() {
             terminal_check,
             sync_requested,
             sync_result,
+            workspace::workspaces,
+            workspace::pick_workspace,
+            workspace::save_workspace,
             desktop::diagnose,
             desktop::fullscreen,
             desktop::pane_start,
@@ -542,6 +546,7 @@ fn isolated(n: u32, kind: &str) -> Result<Command, String> {
     .arg(format!("aihub-agy-home-{n}:/home/coach"));
     if kind == "ag_run" {
         cmd.args(["--label", "local.aihub.terminal=yes"]);
+        workspace::attach(&mut cmd, &workspace::workspaces()?[n.to_string()])?;
     }
     cmd.arg(IMAGE);
     match kind {
