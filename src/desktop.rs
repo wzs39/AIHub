@@ -179,7 +179,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
     std::thread::spawn(move || unsafe {
         if RegisterHotKey(0, 42, 0x4003, 0x48) == 0 {
-            let _ = w.set_title("AIHub 0.31 · Ctrl+Alt+H 已占用");
+            let _ = w.set_title("AIHub 0.32 · Ctrl+Alt+H 已占用");
             return;
         }
         let mut msg = [0usize; 12];
@@ -205,6 +205,8 @@ mod checks {
             "-it",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
+            "-e",
+            "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             IMAGE,
             "--help",
         ]);

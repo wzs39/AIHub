@@ -1,4 +1,4 @@
-# AIHub 0.31
+# AIHub 0.32
 
 Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启动时只展示缓存，查询由手动操作或未来的额度重置计时触发。不要同时运行旧版本。
 

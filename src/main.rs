@@ -782,7 +782,10 @@ fn isolated(n: u32, kind: &str) -> Result<Command, String> {
     ])
     .arg(format!("aihub-agy-{n}"))
     .arg("--volume")
-    .arg(format!("aihub-agy-home-{n}:/home/coach"));
+    .arg(format!("aihub-agy-home-{n}:/home/coach"))
+    // 卷内 ~/.local/bin/agy 是该账号被补丁的那份；镜像自带的 /usr/local/bin/agy
+    // 在默认 PATH 里排在前面，不把卷路径提前的话入口会执行未打补丁的镜像副本。
+    .args(["-e", "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]);
     if kind == "ag_run" {
         cmd.args(["--label", "local.aihub.terminal=yes"]);
         workspace::attach(&mut cmd, &workspace::workspaces()?[n.to_string()])?;
@@ -984,11 +987,13 @@ fn slot_usage(window: &tauri::WebviewWindow, n: u32) -> Result<String, String> {
     ])?;
     let mut cmd = docker();
     let query = "timeout 8 agy login --status 2>&1 && timeout 30 agy usage --json";
+    // 与 isolated() 一致：优先用卷内那份 agy，否则查询会打到镜像自带的未补丁副本。
+    let path_env = "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
     if running.status.success() {
         if String::from_utf8_lossy(&running.stdout).trim() != format!("true {IMAGE} {volume}") {
             return Err("环境未就绪".into());
         }
-        cmd.args(["exec", &name, "sh", "-c", query]);
+        cmd.args(["exec", "-e", path_env, &name, "sh", "-c", query]);
     } else {
         cmd.args([
             "run",
@@ -1001,6 +1006,8 @@ fn slot_usage(window: &tauri::WebviewWindow, n: u32) -> Result<String, String> {
             &name,
             "--volume",
             &format!("{volume}:/home/coach"),
+            "-e",
+            path_env,
             "--entrypoint",
             "sh",
             IMAGE,
