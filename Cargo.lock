@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aihub-lite"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "portable-pty",
  "rfd",

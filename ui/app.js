@@ -976,6 +976,7 @@ function renderAccount(s){
   catch(e){note(String(e))}
   finally{busy=false;open.disabled=false}
  }
+ slotPatchBar(card,s.n)
 }
 $('optionsBtn').onclick=()=>$('quotaPreferences').showModal()
 const gems=JSON.parse(localStorage.gemini23||'[]')
@@ -1170,3 +1171,90 @@ async function openFolder30(n){
  draw();folderDlg30.showModal()
 }
 loadFolders30()
+
+// ---- Antigravity 地区补丁：手动开关（CBQZOVO/Antigravity-Patcher）----
+let pBusy=false
+const pLabel=s=>({patched:'已开启',unpatched:'未开启',mixed:'部分开启',none:'未安装',broken:'需重装 IDE'}[s]||'未知')
+const pClass=s=>s==='patched'?'on':(s==='unpatched'||s==='none')?'off':'mixed'
+async function patcherStatus(log=false){
+  if(pBusy)return
+  pBusy=true
+  try{
+    const d=await invoke('patcher_status')
+    $('pstate').textContent=pLabel(d.overall)
+    $('pstate').className='end tag '+pClass(d.overall)
+    $('pEnable').disabled=d.overall==='patched'||d.broken>0
+    $('pDisable').disabled=d.overall==='unpatched'||d.broken>0
+    const host=$('ptargets');host.replaceChildren()
+    for(const t of d.targets||[]){
+      const row=document.createElement('div')
+      const mark=t.state==='patched'?'✓':(t.state==='unpatched'?'○':'!')
+      row.textContent=mark+' '+pLabel(t.state)+' · '+t.path+(t.ineligible!=null?'（特征 '+t.ineligible+'/'+t.inexigible+'）':'')
+      host.append(row)
+    }
+    if(!(d.targets||[]).length)host.textContent='未找到 Antigravity 安装。请先安装 Antigravity CLI 或 IDE。'
+    if(log)$('plog').textContent=d.raw||''
+  }catch(e){$('pstate').textContent='读取失败';$('pstate').className='end tag mixed';$('ptargets').textContent=String(e)}
+  finally{pBusy=false}
+}
+async function patcherApply(mode){
+  if(pBusy)return
+  pBusy=true
+  $('pEnable').disabled=true;$('pDisable').disabled=true
+  $('ptargets').textContent=mode==='patch'?'正在打补丁…':'正在还原补丁…'
+  $('plog').textContent=''
+  try{
+    const d=await invoke('patcher_apply',{mode})
+    $('plog').textContent=d.raw||''
+    await patcherStatus(true)
+  }catch(e){$('ptargets').textContent=String(e)}
+  finally{pBusy=false}
+}
+$('pEnable').onclick=()=>patcherApply('patch')
+$('pDisable').onclick=()=>patcherApply('unpatch')
+$('pRefresh').onclick=()=>patcherStatus(true)
+patcherStatus()
+
+// ---- 每个环境（账号）独立的 Antigravity CLI 地区补丁开关 ----
+// 账号 = Docker 卷 aihub-agy-home-{n} 里的 ~/.local/bin/agy，各账号互不影响。
+// 用 var 提升：首次 paintQuota() 在脚本上半段就执行，早于此处初始化。
+var slotPatchState=slotPatchState||{}   // n -> {state,a,b,path,...}
+var slotPatchBusy=slotPatchBusy||false
+function slotPatchLabel(s){return {patched:'已开启',unpatched:'未开启',mixed:'部分开启',none:'未安装',error:'异常'}[s]||'读取中'}
+async function loadSlotPatch(){
+  try{
+    const d=await invoke('slot_patch_status')
+    slotPatchState={}
+    for(const t of d.targets||[])slotPatchState[t.n]=t
+    paintQuota()
+  }catch(e){/* 环境未就绪时静默，卡片显示读取中 */}
+}
+async function slotPatchToggle(n,mode){
+  if(slotPatchBusy)return
+  slotPatchBusy=true
+  note(mode==='patch'?('正在为环境 '+n+' 开启补丁…'):('正在为环境 '+n+' 关闭补丁…'))
+  try{
+    const d=await invoke('slot_patch_apply',{n,mode})
+    slotPatchState[n]=d
+    note('环境 '+n+' 补丁'+(d.state==='patched'?'已开启':d.state==='unpatched'?'已关闭':slotPatchLabel(d.state))+'（特征 '+d.a+'/'+d.b+'）')
+  }catch(e){note(String(e))}
+  finally{slotPatchBusy=false;paintQuota()}
+}
+// 补丁开关挂在 Antigravity 账号卡片上（渲染函数 renderAccount → #slotRows），
+// 环境号 s.n 就是 aihub-agy-home-{n} 卷；Codex/ChatGPT 卡片不带此控件。
+function slotPatchBar(card,n){
+  const s=slotPatchState[n]
+  const bar=document.createElement('div')
+  bar.className='slotPatchRow'
+  const tag=document.createElement('span')
+  tag.className='patchTag '+(s?.state==='patched'?'on':(s?.state==='unpatched'||!s)?'off':'mixed')
+  tag.textContent='地区补丁 · '+slotPatchLabel(s?.state)
+  const on=document.createElement('button')
+  on.textContent='开启';on.disabled=slotPatchBusy||s?.state==='patched'
+  on.onclick=()=>slotPatchToggle(n,'patch')
+  const off=document.createElement('button')
+  off.textContent='关闭';off.disabled=slotPatchBusy||s?.state==='unpatched'
+  off.onclick=()=>slotPatchToggle(n,'unpatch')
+  bar.append(tag,on,off);card.append(bar)
+}
+loadSlotPatch()

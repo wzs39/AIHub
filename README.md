@@ -1,4 +1,4 @@
-# AIHub 0.30
+# AIHub 0.31
 
 Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启动时只展示缓存，查询由手动操作或未来的额度重置计时触发。不要同时运行旧版本。
 
@@ -24,6 +24,15 @@ Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启�
 内嵌终端支持两个标签分屏、全屏和 Ctrl 加滚轮调字号。点击分屏选择当前终端，关闭工作台前请保存工作。Ctrl+Alt+H 隐藏或唤起。托盘菜单可退出。
 资源面板按需读取容器占用。选择空闲环境可手动限制至半核或解除限制，仅适用于本程序启动的带标签终端。不会根据键盘空闲自动中断任务。
 配置、浏览器资料、Docker 卷和本地账户信息不随源码分发。不要将个人运行数据提交到仓库。
+
+## 地区补丁（Antigravity-Patcher）
+
+工作台接入 CBQZOVO/Antigravity-Patcher 的本地等长字节补丁，绕过客户端的地区资格检查，只改本机判定，不改网络、凭据或账号会话。分两个层级：
+
+- **全局补丁**：「地区补丁」卡片，作用于本机 `%LOCALAPPDATA%/AIHubLite/tools/agy.exe`，一键开/关。
+- **按账号补丁**：每个账号卡片底部的「补丁 · 开启/关闭」，作用于该账号独立 Docker 卷 `aihub-agy-home-{n}` 内的 `/home/coach/.local/bin/agy`。每个账号互不干扰，开关只影响所选环境，下次在该环境打开终端生效。
+
+补丁把二进制里的 `ineligible` 等长替换为 `inexigible`（29 处，文件大小不变），可随时反向还原。脚本 `tools/ag_patch_slot.sh` 在容器内以只读方式注入、执行时拷到 `/tmp`，不改动脚本本身。CLI 自动更新会覆盖补丁；需要防止覆盖时，在对应环境设置 `AGY_CLI_DISABLE_AUTO_UPDATE=1` 后重新打补丁。服务端地区/IP 风控不受本地补丁影响。
 
 ## 测试
 

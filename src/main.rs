@@ -336,6 +336,241 @@ fn terminal_check(result: Vec<String>) {
         );
     }
 }
+// ---- Antigravity 地区补丁：手动接入 CBQZOVO/Antigravity-Patcher ----
+// 脚本内嵌进 exe，运行时释放到 AIHubLite/tools，避免额外文件依赖。
+fn patcher_script() -> Result<PathBuf, String> {
+    let p = base("LOCALAPPDATA").join("AIHubLite/tools/ag_patcher.ps1");
+    fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+    let embedded = include_str!("../tools/ag_patcher.ps1");
+    let stale = fs::read_to_string(&p).map(|s| s != embedded).unwrap_or(true);
+    if stale {
+        fs::write(&p, embedded).map_err(|e| e.to_string())?;
+    }
+    Ok(p)
+}
+fn patcher_run(args: &[&str], auto_yes: bool) -> Result<String, String> {
+    let script = patcher_script()?;
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .args(args)
+        .creation_flags(0x08000000);
+    if auto_yes {
+        c.env("AG_YES", "1");
+    }
+    let out = c.output().map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    ))
+}
+fn patcher_path(line: &str) -> String {
+    if let Some(rest) = line.split(" — ").nth(1) {
+        return rest.trim().into();
+    }
+    if let Some(rest) = line.rsplit(": ").next() {
+        if rest.chars().all(|c| !c.is_whitespace()) {
+            return rest.trim().into();
+        }
+    }
+    String::new()
+}
+fn patcher_num(line: &str, key: &str) -> u64 {
+    line.split(key)
+        .nth(1)
+        .and_then(|s| s.split(',').next())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+fn patcher_state() -> Result<Value, String> {
+    let text = patcher_run(&["status"], false)?;
+    let mut targets = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        let state = if t.contains("已打补丁") {
+            Some("patched")
+        } else if t.contains("未打补丁") {
+            Some("unpatched")
+        } else if t.contains("未找到特征") {
+            Some("missing")
+        } else if t.contains("存在旧第三方") {
+            Some("stacked")
+        } else if t.contains("无法读取") {
+            Some("unreadable")
+        } else {
+            None
+        };
+        if let Some(s) = state {
+            targets.push(json!({"state": s, "path": patcher_path(t)}));
+        } else if t.contains("ineligible:") {
+            if let Some(last) = targets.last_mut() {
+                last["ineligible"] = json!(patcher_num(t, "ineligible:"));
+                last["inexigible"] = json!(patcher_num(t, "inexigible:"));
+            }
+        }
+    }
+    let patched = targets.iter().filter(|t| t["state"] == "patched").count();
+    let unpatched = targets.iter().filter(|t| t["state"] == "unpatched").count();
+    let broken = targets.iter().filter(|t| t["state"] == "missing" || t["state"] == "stacked" || t["state"] == "unreadable").count();
+    let overall = if targets.is_empty() {
+        "none"
+    } else if patched > 0 && unpatched == 0 && broken == 0 {
+        "patched"
+    } else if patched == 0 && broken == 0 {
+        "unpatched"
+    } else {
+        "mixed"
+    };
+    Ok(json!({"targets": targets, "patched": patched, "unpatched": unpatched,
+              "broken": broken, "overall": overall, "raw": text}))
+}
+#[cfg(test)]
+mod patcher_tests {
+    use super::*;
+    #[test]
+    fn parses_status() {
+        let sample = "[i] 正在扫描 Antigravity 安装…\n[!] 未打补丁 — ~/a/language_server.exe\n      ineligible: 30, inexigible: 0\n[OK] 已打补丁 — ~/b/agy.exe\n";
+        let mut targets = Vec::new();
+        for line in sample.lines() {
+            let t = line.trim();
+            let state = if t.contains("已打补丁") { Some("patched") }
+                else if t.contains("未打补丁") { Some("unpatched") }
+                else if t.contains("未找到特征") { Some("missing") }
+                else { None };
+            if let Some(s) = state { targets.push(json!({"state": s, "path": patcher_path(t)})); }
+            else if t.contains("ineligible:") {
+                if let Some(last) = targets.last_mut() {
+                    last["ineligible"] = json!(patcher_num(t, "ineligible:"));
+                    last["inexigible"] = json!(patcher_num(t, "inexigible:"));
+                }
+            }
+        }
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0]["state"], "unpatched");
+        assert_eq!(targets[0]["ineligible"], 30);
+        assert_eq!(targets[1]["state"], "patched");
+    }
+    #[test]
+    fn embedded_script() {
+        assert!(include_str!("../tools/ag_patcher.ps1").contains("ineligible"));
+    }
+}
+
+#[tauri::command]
+async fn patcher_status() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(patcher_state)
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn patcher_apply(mode: String) -> Result<Value, String> {
+    if mode != "patch" && mode != "unpatch" && mode != "watch" {
+        return Err("参数错误".into());
+    }
+    let m = mode.clone();
+    tauri::async_runtime::spawn_blocking(move || patcher_run(&[&m], true))
+        .await
+        .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(patcher_state)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---- 按账号（Docker 环境卷）独立的 Antigravity CLI 地区补丁 ----
+fn slot_patch_script() -> Result<PathBuf, String> {
+    let p = base("LOCALAPPDATA").join("AIHubLite/tools/ag_patch_slot.sh");
+    fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+    let embedded = include_str!("../tools/ag_patch_slot.sh");
+    let stale = fs::read_to_string(&p).map(|s| s != embedded).unwrap_or(true);
+    if stale {
+        fs::write(&p, embedded).map_err(|e| e.to_string())?;
+    }
+    Ok(p)
+}
+fn slot_patch_run(n: u32, mode: &str) -> Result<Value, String> {
+    if !(1..=8).contains(&n) {
+        return Err("请选择 1–8 号环境".into());
+    }
+    if !matches!(mode, "status" | "patch" | "unpatch") {
+        return Err("参数错误".into());
+    }
+    let host_script = slot_patch_script()?;
+    let mut c = docker();
+    c.creation_flags(0x08000000)
+        .args([
+            "run",
+            "--rm",
+            "--pull=never",
+            "--user",
+            "coach",
+            "--volume",
+        ])
+        .arg(format!("aihub-agy-home-{n}:/home/coach"))
+        .args(["--volume"])
+        .arg(format!("{}:/patch.sh:ro", host_script.display()))
+        .args(["--entrypoint", "sh", IMAGE, "-c"])
+        .arg(format!(
+            "cp /patch.sh /tmp/patch.sh && chmod u+w /tmp/patch.sh && sh /tmp/patch.sh {mode}"
+        ));
+    let out = c.output().map_err(|e| format!("Docker 不可用: {e}"))?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut state = "error";
+    let mut a = 0u64;
+    let mut b = 0u64;
+    let mut path = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        for field in line.split_whitespace() {
+            if let Some(v) = field.strip_prefix("STATE=") { state = v; }
+            else if let Some(v) = field.strip_prefix("A=") { a = v.parse().unwrap_or(0); }
+            else if let Some(v) = field.strip_prefix("B=") { b = v.parse().unwrap_or(0); }
+            else if let Some(v) = field.strip_prefix("PATH=") { path = v.to_string(); }
+        }
+    }
+    if !out.status.success() && state == "error" {
+        // 脚本自身报告 error 时保留状态；其他失败包装为 error
+    }
+    Ok(json!({"n": n, "state": state, "a": a, "b": b, "path": path,
+              "ok": out.status.success(), "raw": text}))
+}
+fn slot_patch_all() -> Result<Value, String> {
+    let out = docker()
+        .creation_flags(0x08000000)
+        .args(["volume", "ls", "--filter", "name=aihub-agy-home-", "--format", "{{.Name}}"])
+        .output()
+        .map_err(|e| format!("Docker 不可用: {e}"))?;
+    if !out.status.success() {
+        return Err("无法读取 Docker 环境".into());
+    }
+    let names = String::from_utf8_lossy(&out.stdout);
+    let slots: Vec<u32> = (1..=8)
+        .filter(|n| names.lines().any(|v| v == format!("aihub-agy-home-{n}")))
+        .collect();
+    let mut rows = Vec::new();
+    for n in slots {
+        rows.push(slot_patch_run(n, "status")?);
+    }
+    Ok(json!({"targets": rows}))
+}
+#[tauri::command]
+async fn slot_patch_status() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(slot_patch_all)
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn slot_patch_apply(n: u32, mode: String) -> Result<Value, String> {
+    let m = mode.clone();
+    tauri::async_runtime::spawn_blocking(move || slot_patch_run(n, &m))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 mod desktop;
 mod workspace;
 fn main() {
@@ -372,7 +607,11 @@ fn main() {
             accounts,
             safety,
             cancel_login,
-            binding_request
+            binding_request,
+            patcher_status,
+            patcher_apply,
+            slot_patch_status,
+            slot_patch_apply
         ])
         .run(tauri::generate_context!())
         .expect("AIHub");
