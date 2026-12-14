@@ -1,0 +1,75 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>AIHub Lite</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ee;color:#263e36;font:14px "Microsoft YaHei UI";font-variant-numeric:tabular-nums}main{max-width:1070px;margin:auto;padding:25px 34px}header,.row,footer{display:flex;align-items:center;gap:12px}header{margin-bottom:24px}header b{font:650 22px "Segoe UI";letter-spacing:-.7px}em{font:600 10px "Segoe UI";letter-spacing:2px;color:#577663}i{font-style:normal;color:#60876c}small,footer,p{color:#697770;font-size:12px}.end{margin-left:auto}button,select{font:inherit;font-size:13px;border:1px solid #dfe4dc;background:#fffefa;color:#304e42;border-radius:10px;padding:8px 13px;cursor:pointer}button:hover,select:hover{background:#e2ebdf}button:disabled{opacity:.5;cursor:default}.primary{background:#285943;color:white;border-color:#285943}.primary:hover{background:#39765a}section{display:grid;grid-template-columns:1fr 1fr;gap:16px}article{background:#fffefa;border:1px solid #e1e4da;border-radius:20px;padding:21px;box-shadow:0 3px 6px #30443204}h2{font:600 20px "Segoe UI";margin:0}img{width:37px;height:37px}p{line-height:1.75;min-height:44px;margin:17px 0}article .row{gap:9px}.tag{border-radius:8px;padding:5px 9px;background:#edf3e8;color:#496950;font-size:11px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.wide{margin-top:16px;padding:18px 22px}h3{margin:0;font-size:15px}#rows{min-height:122px;margin:11px 0}.item{display:grid;grid-template-columns:112px 1fr 125px 112px 90px;gap:12px;align-items:center;line-height:26px;font-size:12px}.track{height:6px;border-radius:8px;overflow:hidden;background:#eff0e9}.fill{height:100%;background:#82a58b;border-radius:8px}#coach{background:#f0f3e9;border-radius:10px;padding:11px 14px;font-size:12px}footer{margin-top:15px}#note{color:#39644d}dialog{border:1px solid #dae0d6;border-radius:18px;padding:25px;width:365px;color:inherit}dialog::backdrop{background:#25342e55}input{width:100%;padding:10px;border:1px solid #ced8ce;border-radius:8px;margin:18px 0}select{max-width:158px}#add{font-size:17px;padding:5px 11px}.logo{background:#2c5745;color:#f6faf1;border-radius:11px;width:34px;text-align:center;line-height:34px;font-size:20px}
+.meter{margin:12px 0;display:grid;grid-template-columns:1fr 54px 106px;gap:6px;align-items:center;font-size:12px}.meter b{text-align:right}.meter small{text-align:right}.meter progress{grid-column:1/4;height:6px;width:100%;accent-color:#537c65}.quota{margin-top:14px;border-top:1px solid #e4e6df;padding-top:10px;font-size:12px;color:#496450;overflow-wrap:anywhere}select{max-width:70%;min-width:120px}.actions button{padding:7px 10px}#msg{min-height:22px;font-size:12px;color:#77512e;margin-top:8px}article{min-width:0}p.row{margin:7px 0}.wide{margin-top:4px}button:disabled{opacity:.55}#note{overflow-wrap:anywhere}.acct{display:grid;grid-template-columns:30% 1fr auto;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #eeefe7;font-size:13px;overflow-wrap:anywhere}.acct span{display:inline-block;margin:3px;background:#eef4eb;padding:4px 7px;border-radius:6px;font-size:12px}.acct .stale{background:#f7ecdb;color:#925a22}#board{margin-top:12px}
+.chat{margin-bottom:16px;background:linear-gradient(115deg,#e7efe4,#fafbf5);border-color:#d3dfd1}
+.chat .row{flex-wrap:wrap}.chat h2{margin-right:8px}.chat select{max-width:210px}
+#chatlist .acct{border-color:#d7e3d6}#chatlist .acct:last-child{padding-bottom:0}
+#chatModal{width:430px}#chatModal label{display:block;font-size:13px;margin:12px 0}
+#chatModal input,#chatModal select{margin:5px 0;max-width:100%;width:100%}
+#chatModal small{display:block;line-height:1.6}#chatModal input[type=checkbox]{width:auto}
+#chatModal .row{margin-top:16px}#chatError{color:#973c28}#chatStatus{margin-top:10px;display:block}
+[hidden]{display:none!important}#guard{position:sticky;top:0;z-index:5;border:1px solid #d5e0d4;background:#e8f0e5;padding:11px 16px;border-radius:14px;margin-bottom:16px;flex-wrap:wrap}
+#guard.halt{background:#ffead7;color:#853916;border-color:#da9d75}#guard.halt small{color:#7a4125}#guard button{font-size:12px}#verified{width:auto}#safetyModal{width:440px}#safetyModal p{font-size:14px}
+.identityHold{margin:10px 0;background:#fff3df;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:pre-line;overflow-wrap:anywhere;line-height:1.75;color:#78441c}.identityHold button{flex-shrink:0}
+#parallel{width:420px;max-height:85vh;overflow:auto}
+#parallel p{font-size:13px;line-height:1.6;color:#677268}
+#choices{max-height:38vh;overflow:auto}
+#choices label{display:flex;align-items:center;gap:12px;padding:10px;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+#choices label:hover,#choices label:has(:checked){background:#edf1e8}
+#choices input{width:16px;height:16px;flex:none;margin:0;accent-color:#53755e}
+</style><link rel="stylesheet" href="cards.css">
+<main><header><span class="logo">◫</span><b>AIHub</b><em>LITE</em><nav class="end" id="nav24"><button data-view="a">Antigravity</button><button data-view="g">Gemini</button><button data-view="h">ChatGPT</button><button data-view="l">本机 / Token</button></nav><button id="multi" class="primary">＋ 多开</button></header>
+<div id="tools23"><input type="search" id="find23" placeholder="搜索邮箱、备注或环境"><input type="hidden" id="platform23"><select id="group23"><option value="">全部分组</option></select><button id="term23">终端</button><button id="docker23">资源</button><button id="prefs29">工具</button><button id="theme23">深色</button><button id="mini23">迷你</button><button id="tray23" title="隐藏到托盘，Ctrl+Alt+H 唤起">托盘</button></div>
+<dialog id="groupDlg"><form method="dialog"><h3>账号分组</h3><input id="groupName" maxlength="24" placeholder="填写分组，留空移出"><button>取消</button> <button value="save" class="primary">保存</button></form></dialog>
+<dialog id="settings29"><h3>工作台工具</h3><label>卡片排序 <select id="sort29"><option value="manual">手动</option><option value="left">最低剩余优先</option><option value="reset">最近重置优先</option><option value="health">需关注优先</option></select></label><p>始终优先显示置顶账号。未知值排在最后。</p>
+<button id="diagnose29">一键诊断</button><pre id="report29"></pre>
+<h3>偏好备份</h3><p>本机每日自动保存外观、排序、字体和提醒设置，保留最近七份，不含账号或登录数据。</p><select id="copies29"></select><button id="backup29">备份</button><button id="restore29">恢复</button><p id="result29"></p><button class="primary" id="done29">完成</button></dialog><dialog id="resources23"><h3>AIHub · Docker 资源</h3><pre id="usage23"></pre><div class="row"><select id="idle29"></select><button id="limit29">节能 0.5 核</button><button id="resume29">解除限速</button></div><p id="cpu29">仅调整所选 AIHub 终端，不停止任务。</p><button id="reload23">刷新</button> <button id="done23">关闭</button></dialog>
+<dialog id="console23"><div class="row"><b>独立终端</b><div id="tab23"></div><button id="split29">分屏</button><button id="full29">全屏</button><button id="end23">停止当前</button><button id="back23">返回账号</button></div><div id="panes23"></div><p id="tip23">请在已登录的环境卡片点击「内嵌」。返回账号时终端继续运行。</p></dialog>
+<div id="guard" class="row"><b>账号安全中心</b><strong id="guardTitle" role="alert">检查中</strong><small id="guardInfo"></small><button class="end" id="guardDetails">详情</button><button id="guardAction">立即暂停</button></div>
+<div id="holds" role="alert"></div><dialog id="safetyModal"><h3>账号安全中心</h3><p id="safetyText"></p><small>保护范围包括三个平台的工作台登录、启动、切换和额度查询。外部应用不会被关闭。仅保存平台、原因与时间。</small>
+<div id="resumeBox" hidden><label><input id="verified" type="checkbox"> 我已核实账号状态，确认可以恢复</label><button id="resume" disabled>手动恢复</button></div>
+<button id="guardClose">关闭提示</button></dialog>
+<div id="slotUsage"><div class="row"><img width="23" src="antigravity.svg" alt=""><b>Antigravity</b><span id="totals"></span><button class="end" id="optionsBtn">显示与提醒</button><button id="refreshUsage">刷新额度</button></div><dialog id="quotaPreferences"><form method="dialog"><h3>独立环境 · 显示与提醒</h3><button type="button" id="privacy">隐藏邮箱</button><button type="button" id="autoUsage">到点刷新</button><button type="button" id="alerts">恢复通知</button><button class="primary">完成</button></form></dialog><div id="recovered" role="status"></div><div id="slotInfo"></div><div id="slotRows"></div></div><div id="gemArea"><div class="row"><h2>Gemini</h2><small>独立窗口 · 手记额度</small><button class="end" id="gemPref">切换隐私</button><button id="gemBatch">多开</button><button id="gemAdd" class="primary">＋ 添加账号</button></div>
+<p id="gemMsg">请在 Gemini 设置 → 使用限额核对账号并记录剩余。不会读取 Antigravity 的额度。</p><div id="gemGrid"></div></div>
+<dialog id="batch24"><h3>同时打开 Gemini</h3><div id="choices24"></div><div class="row"><button id="cancel24">取消</button><button class="end primary" id="open24">打开所选</button></div></dialog><dialog id="gemDlg"><form id="gemForm"><h3>Gemini · 账号与额度</h3><label>账号备注或邮箱<input required maxlength="100" id="gemName"></label><label>Edge 配置<select id="gemProfile" required></select></label>
+<p>新建独立窗口后在官网登录。额度选填，重置时间使用本机时区。</p>
+<label>5 小时<input type="number" id="gp0" min="0" max="100" step="any" placeholder="剩余 %"><input type="datetime-local" id="gt0"></label>
+<label>每周<input type="number" id="gp1" min="0" max="100" step="any" placeholder="剩余 %"><input type="datetime-local" id="gt1"></label>
+<div class="row"><button id="gemRemove" type="button">移除绑定</button><button type="button" class="end" id="gemCancel">取消</button><button class="primary">保存</button></div></form></dialog>
+<article class="chat" id="chatArea"><div class="row"><h2>ChatGPT</h2><small id="chatCount"></small>
+<button class="end" id="autoCx">自动刷新</button><button id="syncCodex">同步本机</button><button id="refreshAll">查网页额度</button><button id="bindChat">绑定已有</button><button class="primary" id="addChat">＋ 添加账号</button></div>
+<small id="chatStatus" role="status">本机卡片显示 Codex CLI 身份及额度，网页登录单独核实。</small><div id="chatlist"></div></article><div id="local24"><h3 id="localApps">本机账号</h3>
+<section><article><div class="row"><img src="codex.svg"><h2>Codex CLI</h2><span class="end tag" id="cli">检测中</span></div>
+<p class="row"><select id="env" aria-label="切换 Codex 环境"></select><button id="add">＋ 添加</button><button id="removeCx">删除空环境</button><small id="state" hidden></small></p>
+<div class="actions"><button data-op="cli" class="primary">打开终端</button><button data-op="login">登录</button><button id="cq">查询剩余</button></div><div class="quota" id="cx">切换环境仅影响新终端。查询可核对登录邮箱。</div></article>
+<article><div class="row"><img src="antigravity.svg"><h2>Antigravity</h2><span id="ide" class="end tag">检测中</span></div>
+<p class="row"><select style="min-width:0;flex:1" id="google" aria-label="Google 目标账号"></select><button id="ga">＋ 添加</button><button id="bind">绑定 Edge</button></p>
+<div class="actions"><button class="primary" id="agyTerm" aria-keyshortcuts="Control+Alt+T">打开终端 · Ctrl+Alt+T</button><button id="stopLogin" hidden>取消授权</button><button data-op="ide">启动 IDE</button><button id="change">切换登录</button><button id="gq">查询剩余</button><button id="sync">识别当前</button></div><div class="quota" id="gx">选择邮箱后，点击切换登录。额度来自官方 CLI。</div></article></section>
+<div id="msg" role="status">额度按需查询 · Google 默认使用浏览器自动回调</div>
+<article class="wide"><div class="row"><h3>本机账号 · 额度快照</h3><small>各账号上次查询的快照 · 非实时</small><button class="end" id="currentQuota">更新当前 Google 账号</button></div><div id="board"></div></article>
+<article class="wide" id="tokens"><div class="row"><h3>Codex · Token 明细</h3><button id="refresh">刷新记录</button><small>Codex · 最新会话已完成回合</small><small class="end">输入含缓存 · 本地记录</small></div><div id="rows"></div><div id="coach">Prompt Coach　等待记录</div></article>
+</div><div id="pager"><button id="prev24">‹</button><span id="page24"></span><button id="next24">›</button></div><footer><span id="note">环境名称仅为本机标签，登录状态请单独检查。</span><span class="end">AIHub　/　0.29</span></footer></main>
+<dialog id="modal"><form method="dialog"><h3 id="title"></h3><p id="desc"></p><input id="name" maxlength="254" placeholder="环境名称，如个人、工作"><label hidden id="edgebox" style="margin-bottom:14px">绑定配置　<select id="edge"></select></label><div class="row"><button value="cancel">取消</button><button value="save" id="saveOnly" hidden>仅保存</button><button id="dialogOK" value="ok" class="primary end">确定</button></div></form></dialog>
+<dialog id="removeBlank"><form method="dialog"><h3>删除空账号？</h3><b id="removeName"></b><p>仅移除工作台记录，不删除本地文件或退出浏览器。</p><button value="cancel">取消</button> <button value="yes">确认删除</button></form></dialog><dialog id="chatModal"><form id="chatForm"><h3 id="chatTitle"></h3>
+<label>ChatGPT 邮箱<input required type="email" id="chatMail" maxlength="254" autocomplete="off"></label>
+<label>Edge 配置<select id="chatProfile" required></select></label>
+<small>已登录可选原配置。专用配置首次需登录。工作台不会读取浏览器身份，请在网页核对账号。</small>
+<label>关联 Codex 环境（仅限已共享额度的同一工作区）<select id="chatLink"></select></label>
+<label id="chatAgree"><input id="chatCheck" type="checkbox"> 已在官网确认两者共享额度</label>
+<label id="chatManual">官网剩余记录（选填，修改后更新快照）<input id="chatValue" maxlength="65" placeholder="如 5 小时剩余 70% · 周剩余 40%"></label>
+<small id="chatError" role="alert"></small><div class="row"><button id="forgetChat" type="button">移除绑定</button><button type="button" class="end" id="cancelChat">取消</button><button class="primary" id="saveChat">保存</button></div></form></dialog>
+
+<dialog id="slotEdit"><form method="dialog"><h3 id="editTitle"></h3><input id="alias" maxlength="24" placeholder="环境备注"><div class="row"><button value="cancel">取消</button><button class="primary" id="saveSlot" value="ok">保存</button></div></form></dialog><dialog id="parallel">
+<b>多开工作区</b>
+<p>选择已配置的环境。每项只打开一次，请在窗口内核对身份。</p>
+<div id="choices"></div>
+<hr><b>Antigravity · 独立 Linux 终端</b>
+ <p>首次准备镜像会下载 Debian 和官方 CLI。每个编号单独登录，项目和登录保存在 Docker 卷内。终端内的安全提示需自行处理。</p>
+ <div class="row"><select id="slot" aria-label="独立环境"></select><button id="ag_sign">手动登录</button><button id="ag_run">打开终端</button></div>
+ <p><button id="ag_build">准备镜像</button> <span id="agResult" role="status"></span></p>
+<div class="row"><button id="dismiss">取消</button><button class="end" id="launchMany" disabled>打开所选</button></div>
+</dialog>
+<link rel="stylesheet" href="xterm.css"><link rel="stylesheet" href="desk.css"><link rel="stylesheet" href="compact.css"><script src="xterm.js"></script><script src="addon-fit.js"></script><script src="desk.js"></script><script type="module" src="app.js"></script></html>
+
+

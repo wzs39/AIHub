@@ -1,0 +1,79 @@
+main{padding:0 22px 6px}
+header{margin:0 0 8px;padding:9px 0}
+#nav24{display:flex;background:#e6ebe3;padding:3px;border-radius:12px}
+#nav24 button{padding:6px 12px;border:0}
+#nav24 [aria-pressed=true]{background:#fffef9;color:#275944;box-shadow:0 1px 4px #18342122;font-weight:600}
+.night #nav24{background:#192321}
+.night #nav24 [aria-pressed=true]{background:#41715e!important}
+#tools23{margin-bottom:8px}
+#tools23.local :is(input,select){display:none}
+#guard{margin:0;padding:5px 10px}
+#guard button{padding:5px 9px}
+#slotUsage,#gemArea,#chatArea{margin:10px 0}
+#slotUsage>.row{margin-bottom:8px}
+#gemMsg{margin:6px 0 8px}
+#slotRows,#gemGrid,#chatlist{gap:10px}
+.accountCard{padding:11px 14px;position:relative}
+.org23{position:absolute;right:10px;top:11px;max-width:35%;margin:0;gap:3px}
+.accountHead{padding-right:34%;gap:7px;min-height:36px}
+.accountTitle strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.accountHead>.verified,.accountHead>.pending{position:absolute;right:12px;top:33px;padding:1px 6px;font-size:10px}
+.slotNumber{padding:9px}
+.slotStatus{line-height:1.4}
+.modelName{margin:7px 0 0}
+.balanceLine{min-height:21px}
+.slotButtons{padding-top:8px;gap:5px}
+.slotButtons button{padding:5px 8px}
+#pager{display:flex;align-items:center;justify-content:center;gap:12px;font-size:12px;position:sticky;bottom:0;background:#f5f5ee;padding:4px;z-index:3}
+.night #pager{background:#192321}
+#pager button{padding:3px 14px;font-size:16px}
+#choices24{max-height:50vh;overflow:auto}
+#choices24 label{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere;padding:8px}
+#choices24 input{width:auto;margin:0}
+footer{margin-top:7px;padding:6px 0}
+.mini #nav24{display:flex;flex-wrap:wrap}
+.mini #nav24 button{font-size:11px;padding:5px}
+.mini header{flex-wrap:wrap;gap:4px}
+.mini header .logo,.mini header b{display:none}
+.mini #nav24{margin:0}
+.mini #local24>article{display:block}
+.mini #local24 section{grid-template-columns:1fr}
+.mini .accountHead{padding-right:15%}
+.mini .accountHead>.verified,.mini .accountHead>.pending{top:12px}
+@media(max-width:800px){#nav24 button{padding:6px 8px}main{padding:0 12px 4px}.accountCard{padding:10px}.slotButtons button{padding:5px}.accountHead{padding-right:28%}}
+@media(max-height:780px){.balanceLine{min-height:19px}.modelName{margin-top:4px}.accountCard{padding-block:8px}.slotButtons{padding-top:5px}}
+@media(max-width:665px){#gemGrid{grid-template-columns:1fr}#guardInfo{display:none}header{flex-wrap:wrap}}
+#gemGrid .balanceLine,#slotRows .balanceLine{grid-template-columns:48px minmax(20px,1fr) 48px 108px;font-size:12px}
+#gemGrid .balanceLine span,#slotRows .balanceLine span{white-space:nowrap}
+#gemGrid{font-size:12px}
+#gemArea .row{flex-wrap:wrap}
+#console23[open]{display:flex;flex-direction:column;overflow:hidden;padding:12px;box-sizing:border-box}
+#console23>.row{flex:none;flex-wrap:wrap;gap:7px}
+#tab23{max-height:76px;overflow:auto;min-width:100px}
+#panes23{flex:1;min-height:0;margin-top:10px}
+#panes23:empty{display:none}
+#panes23>div{box-sizing:border-box;height:100%;margin:0;padding:10px;overflow:hidden;background:#192321;border-radius:10px;color:#e6efe8;color-scheme:dark;font:15px Consolas,monospace}
+#panes23 .xterm-viewport{scrollbar-color:#50665e #192321;scrollbar-width:thin}
+#panes23 .xterm-viewport::-webkit-scrollbar{width:8px}
+#panes23 .xterm-viewport::-webkit-scrollbar-thumb{background:#50665e;border-radius:6px}
+#panes23 .xterm-viewport::-webkit-scrollbar-track{background:#192321}
+#panes23 .xterm-rows{font-variant-numeric:normal}
+main{max-width:1850px}
+#settings29{max-height:85vh;overflow:auto}
+#report29{white-space:pre-wrap;font:13px/1.6 Consolas,monospace}
+#console23.full29{width:100vw;height:100vh;max-width:none;max-height:none;border:0;border-radius:0}
+#panes23.split29{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:5px}
+#panes23.split29 .active29{outline:2px solid #70aa92}
+.org23{max-width:46%}
+.org23 .health29{font-size:11px;white-space:nowrap;color:#45785d}
+.org23 .warn29{color:#a16631}
+.accountHead{padding-right:44%}
+.org23 button:last-of-type{overflow:hidden;text-overflow:ellipsis;max-width:65px}
+.accountCard .slotStatus{overflow-wrap:anywhere}
+@media(min-width:1180px){#slotRows,#gemGrid,#chatlist{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1560px){#slotRows,#gemGrid,#chatlist{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:850px){.org23 .health29{font-size:10px}#tools23 button{padding:6px}.org23{gap:1px}}
+@media(max-width:680px){#panes23.split29{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}}
+.org23{top:6px;line-height:1.15;height:22px}
+.org23 button,.org23 .health29{margin:0;line-height:1.1}
+.accountHead>.verified,.accountHead>.pending{top:32px}

@@ -1,0 +1,12 @@
+/target/
+/gen/
+/dist/
+*.exe
+*.zip
+*.log
+*.tmp
+*.bak
+*.png
+__pycache__/
+.env*
+/private/

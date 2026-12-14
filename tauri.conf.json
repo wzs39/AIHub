@@ -1,0 +1,3 @@
+{"productName":"AIHub Lite","identifier":"local.aihub.lite","version":"0.29.0","build":{"frontendDist":"ui"},"app":{"withGlobalTauri":true,"windows":[{"title":"AIHub Lite 0.29","dragDropEnabled":false,"width":970,"height":805,"minWidth":750,"minHeight":590}],"security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"}},"bundle":{"active":false}}
+
+

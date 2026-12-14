@@ -1,0 +1,37 @@
+# AIHub 0.29
+
+Windows 本地工作台，使用 Rust、Tauri 2、WebView2 和本地 HTML。启动时只展示缓存，查询由手动操作或未来的额度重置计时触发。不要同时运行旧版本。
+
+## 构建和升级
+
+需要 Windows 10/11、WebView2、Rust MSVC 和 Visual Studio C++ Build Tools，在工程目录用 PowerShell 运行以下命令。
+
+    ./build.ps1
+
+入口固定为 dist/AIHub.exe。先退出当前程序，再拉取代码并重新运行脚本。编译成功后才替换主程序，保留上一次本地构建。运行 ./build.ps1 -Rollback 可恢复上一版。初次安装没有回滚副本。没有自动下载或后台更新服务。
+
+## 可选组件
+
+- 账号查询依赖用户目录下的 Python 3.13，路径为 %LOCALAPPDATA%/Programs/Python/Python313/python.exe。网页用量读取另需 websocket-client。浏览器绑定使用 Edge。
+- Codex 需要标准安装的 Node.js 和 npm 全局安装的 Codex CLI。默认环境为用户目录下的 .codex。其他环境在 %LOCALAPPDATA%/AIHubLite/profiles。
+- 本机 Antigravity CLI 放在 %LOCALAPPDATA%/AIHubLite/tools/agy.exe。独立终端使用 Docker Desktop 用户版 Linux 引擎。在多开面板准备镜像，首次手动登录，之后打开终端。每个编号使用独立持久卷，删除卷会丢失数据。
+- Gemini 额度以官网为准，手动记录。Codex 额度与网页消息次数分开。首次安装请手动同步或刷新一次。
+
+## 工作台
+
+工具菜单提供本机诊断、排序和偏好备份。每天打开时保存外观、字体、排序模式、隐私开关和提醒偏好，最多七份。副本位于本机 WebView 存储，清除应用数据也会清除副本。不会备份账号、登录信息、备注、对话或项目。恢复后重启。
+卡片按宽度切换一至四列，置顶优先。状态基于最近快照。额度过期后请核实，异常后不会自动重试。
+内嵌终端支持两个标签分屏、全屏和 Ctrl 加滚轮调字号。点击分屏选择当前终端，关闭工作台前请保存工作。Ctrl+Alt+H 隐藏或唤起。托盘菜单可退出。
+资源面板按需读取容器占用。选择空闲环境可手动限制至半核或解除限制，仅适用于本程序启动的带标签终端。不会根据键盘空闲自动中断任务。
+配置、浏览器资料、Docker 卷和本地账户信息不随源码分发。不要将个人运行数据提交到仓库。
+
+## 测试
+
+安装 Python Playwright 与 Edge。以下测试使用模拟账号，不需要实际授权。
+
+    python -X utf8 test_cache28.py
+    python -X utf8 test_workbench.py
+    python -X utf8 test_gem_profiles.py
+    cargo test --locked ag_isolation
+
+终端前端包含 xterm.js 和 addon-fit，许可见 ui/xterm.LICENSE 与 ui/fit.LICENSE。Token 格式化逻辑参照 CC Switch。平台图标仅用于标明所支持的工具。

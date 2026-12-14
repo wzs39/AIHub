@@ -1,0 +1,53 @@
+#slotUsage{margin:18px 0 22px}
+#slotUsage>.row{margin-bottom:10px}
+#slotRows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;font-size:12px}
+.accountCard{display:flex;flex-direction:column;background:#fffef9;border:1px solid #dfe3d9;border-radius:17px;padding:16px;box-shadow:0 3px 8px #18342105}
+.accountHead,.slotButtons{display:flex;align-items:center;gap:9px}
+.slotNumber{font:600 14px Consolas;color:#396a59;background:#e4efe7;border-radius:12px;padding:11px}
+.accountCard:nth-child(even) .slotNumber{background:#e5ebf5;color:#486483}
+.accountTitle{flex:1;min-width:0;overflow-wrap:anywhere}
+.accountTitle strong{font-size:14px}
+.slotStatus,.slotButtons span,.balanceLine time{font-size:11px;color:#65766f}
+.slotStatus{margin-top:3px}
+.verified,.pending{padding:4px 7px;border-radius:12px;background:#edf5eb;color:#397254;font-size:11px}
+.pending{background:#f6edda;color:#855e26}
+.modelName{font:600 13px "Segoe UI";margin:15px 0 3px}
+.balanceLine{display:grid;align-items:center;grid-template-columns:40px 1fr 50px 110px;gap:6px;min-height:25px}
+.balanceLine b,.balanceLine time{text-align:right}
+.balanceBar,.balanceBar div{border-radius:8px;height:6px;background:#e8ede7}
+.balanceBar div{background:#6ca38c}
+.low .balanceBar div{background:#cc9357}
+.low b{color:#995a25}
+.slotButtons{margin-top:auto;padding-top:15px}
+.slotButtons span{margin-right:auto}
+.slotButtons button{font-size:12px;padding:6px 10px}
+@media(max-width:780px){main{padding:16px}.accountCard{padding:11px}.balanceLine{gap:3px}}
+@media(max-width:665px){#slotRows{grid-template-columns:1fr}}
+.accountCard small{margin:10px 0;line-height:1.55}
+.slotButtons{flex-wrap:wrap}
+#recovered{color:#317757}
+header{position:sticky;top:0;z-index:5;background:#f5f5ee;padding:12px 0;border-bottom:1px solid #dfe3d9;margin-bottom:14px}
+main{padding-top:0}
+nav{display:flex;gap:4px}
+nav button{background:transparent;border-color:transparent;color:#526960}
+nav button:hover{background:#e2ebe2}
+#guard,#localApps,#tokens{scroll-margin-top:82px}
+#totals{color:#5d7269;font-size:12px}
+#quotaPreferences button{display:block;width:100%;margin-top:10px;padding:10px}
+#slotRows{gap:12px}
+.accountCard{padding:14px 16px}
+.modelName{margin-top:11px}
+.slotButtons{padding-top:12px}
+.slotButtons button:first-child{border:0;background:transparent;color:#527266;padding-left:0}
+#localApps{margin:26px 0 12px}
+@media(max-width:800px){#slotUsage>.row{flex-wrap:wrap}#totals{font-size:11px}}
+#chatArea{scroll-margin-top:82px;padding:0;background:none;border:none;box-shadow:none;margin:24px 0}
+#chatArea [hidden]{display:none}
+#chatlist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;font-size:12px}
+#chatlist .slotButtons button:first-child{margin-right:auto}
+#chatlist .balanceLine{grid-template-columns:minmax(44px,1fr) 1fr 44px 106px}
+#chatlist .balanceLine span{overflow-wrap:anywhere}
+#chatStatus{display:block;margin:7px 0 10px}
+#chatlist p{margin:16px 0;overflow-wrap:anywhere}
+@media(max-width:800px){nav button{padding:6px}header{gap:7px}#chatlist .slotButtons{gap:4px}#chatlist .slotButtons button{padding:6px}}
+@media(max-width:665px){#chatlist{grid-template-columns:1fr}}
