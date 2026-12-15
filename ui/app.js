@@ -747,7 +747,7 @@ $('multi').onclick=()=>{
 for(let i=1;i<=8;i++)$('slot').add(new Option('环境 '+i,i))
 for(const kind of ['ag_build','ag_sign','ag_run']){
  $(kind).onclick=async()=>{
-  if(busy||paused||quotaLoading){$('agResult').textContent='请等待当前操作完成或检查安全暂停';return}
+  if(busy||paused||(quotaLoading&&kind!=='ag_run')||(kind==='ag_run'&&ensureSlot(Number($('slot').value)).checking)){$('agResult').textContent='请等待当前操作完成或检查安全暂停';return}
   busy=true
   $('agResult').textContent=kind==='ag_build'?'正在准备，请稍候…':'正在检查…'
   try{
@@ -756,8 +756,9 @@ for(const kind of ['ag_build','ag_sign','ag_run']){
    if(kind==='ag_run'){ensureSlot(n).running=true;paintQuota()}
    if(kind==='ag_sign'){
     localStorage.removeItem('agSnapshot.'+n)
+    localStorage.removeItem('aihub.ag.models.v1.agy:'+n)
     const s=ensureSlot(n)
-    Object.assign(s,{mail:null,signing:true,status:'等待官方授权',due:0,rows:[]})
+    Object.assign(s,{mail:null,signing:true,warming:false,status:'等待官方授权',due:0,rows:[]})
     paintQuota()
    }
   }catch(e){$('agResult').textContent=String(e)}
@@ -773,10 +774,14 @@ function countdown(t){
  return (m>=1440?Math.floor(m/1440)+'天 ':'')+(m>=60?Math.floor(m%1440/60)+'时':'')+m%60+'分后重置'
 }
 setInterval(()=>{if(!document.hidden)document.querySelectorAll('time[data-at]').forEach(x=>{
- x.textContent=countdown(+x.dataset.at)
- if(+x.dataset.at<=Date.now()&&x.closest('#chatlist,#gemGrid,#slotRows')){
-  x.previousElementSibling.textContent='—'
-  x.parentElement.querySelector('.balanceBar div').style.width='0%'
+ const at=+x.dataset.at
+ if(!Number.isFinite(at))return
+ x.textContent=countdown(at)
+ if(at<=Date.now()&&x.closest('#chatlist,#gemGrid,#slotRows')){
+  const prev=x.previousElementSibling
+  if(prev)prev.textContent='—'
+  const fill=x.closest('.balanceLine')?.querySelector('.balanceBar div')
+  if(fill)fill.style.width='0%'
  }
 })},60000)
 function checkRecovery(s,rows){
@@ -805,11 +810,17 @@ function editSlot(s,stop=false){
 }
 $('privacy').onclick=()=>{hiddenMail=!hiddenMail;pref.slotPrivate=hiddenMail?'1':'0';chatMsg('');chatRender();renderGem();paintQuota()}
 $('alerts').onclick=()=>{alerts=!alerts;pref.slotAlerts=alerts?'1':'0';paintQuota()}
-window.__TAURI__.event?.listen('slot-ended',({payload:{n,login,ok}})=>{
+window.__TAURI__.event?.listen?.('slot-ended',({payload:{n,login,ok}})=>{
  const s=ensureSlot(n)
- if(!login){s.running=false;paintQuota();return}
+ if(!login){
+  s.running=false
+  if(!ok)$('slotInfo').textContent='环境 '+n+' 的外部终端已异常退出。点击「内嵌」可查看启动错误。'
+  paintQuota();return
+ }
  s.signing=false
- $('agResult').textContent=ok?'授权结束，正在核实身份':'授权已退出，不会自动重试'
+ if(ok)localStorage.removeItem('aihub.ag.models.v1.agy:'+n)
+ s.warming=Boolean(ok&&!paused)
+ $('agResult').textContent=ok?(paused?'授权结束，安全中心已暂停':'授权结束，正在核实身份并预热模型'):'授权已退出，不会自动重试'
  s.status=ok?'正在核实身份':'授权已退出'
  paintQuota()
  if(ok&&!paused){
@@ -817,8 +828,23 @@ window.__TAURI__.event?.listen('slot-ended',({payload:{n,login,ok}})=>{
   else readQuota(true,n)
  }
 })
+window.__TAURI__.event?.listen?.('ag-models-warmed',({payload})=>{
+ if(!payload)return
+ const n=Number(payload.n)||0
+ if(n)ensureSlot(n).warming=false
+ if(paused||!n)return
+ const curText=$('agResult').textContent
+ const matchesSelected=Number($('slot').value)===n||curText.includes('预热模型')||curText.includes('核实身份')
+ if(!matchesSelected)return
+ if(payload.ok){
+  $('agResult').textContent='环境 '+n+' 登录完成 · 已预热 '+(payload.count||0)+' 个可用模型'
+ }else if(payload.error&&curText.includes('预热模型')){
+  $('agResult').textContent='授权结束，模型预热未完成：'+String(payload.error)
+ }
+})
 
 const quotaSlots=[]
+let slotPatchState={},slotPatchBusy=false
 function ensureSlot(n){
  let slot=quotaSlots.find(s=>s.n===n)
  if(!slot){
@@ -833,7 +859,15 @@ async function discoverSlots(){
  try{
   const ids=JSON.parse(await call('open_tool',{kind:'ag_slots',n:0}))
   for(const n of ids)ensureSlot(n)
-  $('slotInfo').textContent=ids.length?'':'请在多开中选择环境并登录'
+  try{
+   const activeRaw=await call('open_tool',{kind:'ag_running',n:0})
+   const active=typeof activeRaw==='string'?JSON.parse(activeRaw):activeRaw
+   if(Array.isArray(active)){
+    const runningSet=new Set(active)
+    for(const s of quotaSlots)s.running=runningSet.has(s.n)
+   }
+  }catch{}
+  $('slotInfo').textContent=ids.length?'已找到 '+ids.length+' 个 Docker 环境，登录状态请在终端内核对。':'当前 Docker 引擎中未发现已有账号卷，请检查 Docker 的数据目录。'
  }catch(e){$('slotInfo').textContent=String(e)}
  paintQuota()
 }
@@ -851,7 +885,7 @@ function paintQuota(){
  }
  const next=Math.min(...quotaSlots.map(s=>s.due||Infinity))
  if(quotaAuto&&!quotaLoading&&!paused&&isFinite(next))
-  quotaTimer=setTimeout(()=>readQuota(false),Math.max(0,next-Date.now()))
+  quotaTimer=setTimeout(()=>readQuota(false),Math.min(2147483000,Math.max(0,next-Date.now())))
 }
 async function readQuota(manual,only=0){
  if(quotaLoading||paused||(!manual&&!quotaAuto))return
@@ -861,9 +895,9 @@ async function readQuota(manual,only=0){
  try{
   for(const s of quotaSlots){
    if(paused||epoch!==stopEpoch||(!manual&&!quotaAuto))break
-   if(s.signing||(only&&only!==s.n))continue
+   if(s.signing||s.launching||(only&&only!==s.n))continue
    if(!manual&&(!s.due||s.due>Date.now()))continue
-   s.status='查询中';s.due=0;s.backup=s.mail;paintQuota()
+   s.checking=true;s.status='查询中';s.due=0;s.backup=s.mail;paintQuota()
    try{
     const result=await call('open_tool',{kind:'ag_usage',n:s.n})
     const data=result.startsWith('{')?JSON.parse(result):{rows:result}
@@ -886,9 +920,16 @@ async function readQuota(manual,only=0){
     if(String(e)==='未登录'){s.mail=null;s.rows=[];s.at=0;s.status='未登录 · 请在多开中手动登录'}
     else s.status=(s.at?'缓存 · '+stamp(s.at)+' · ':'')+String(e)+' · 已停止自动查询'
    }
+   s.checking=false
    saveSlotCache(s)
   }
  }finally{quotaLoading=false;paintQuota()}
+}
+$('scanSlots').onclick=async()=>{
+ if(paused)return showPanel()
+ $('scanSlots').disabled=true
+ $('slotInfo').textContent='正在查找已有 Docker 环境…'
+ try{await discoverSlots()}finally{$('scanSlots').disabled=false}
 }
 $('refreshUsage').onclick=async()=>{await discoverSlots();await readQuota(true)}
 $('autoUsage').onclick=()=>{
@@ -912,7 +953,7 @@ function restoreAg(){
    if(!data.stopped&&isFinite(next))s.due=next+5000
   }catch{}
  }
- $('slotInfo').textContent=quotaSlots.length?'':'尚无缓存。点击「刷新额度」发现环境并建立首次记录。'
+ $('slotInfo').textContent=quotaSlots.length?'':'点击「查找环境」读取已有 Docker 环境，无需刷新额度。'
 }
 
 function renderAccount(s){
@@ -964,17 +1005,26 @@ function renderAccount(s){
  refresh.disabled=s.signing||quotaLoading||s.status==='查询中'
  refresh.onclick=()=>readQuota(true,s.n)
  const inside=el(actions,'button','内嵌')
- inside.disabled=!s.mail||quotaLoading||s.running
- inside.onclick=()=>{if(!paused&&!busy)window.openPane(s.n)}
+ const blocked=!!(s.checking||s.signing||s.launching)
+ inside.disabled=blocked||!!s.running
+ inside.onclick=async()=>{
+  if(paused)return showPanel()
+  if(busy)return note('请等待当前操作完成')
+  try{await window.openPane(s.n)}catch(e){$('slotInfo').textContent=String(e)}
+ }
  const open=el(actions,'button',s.running?'停止终端':'打开终端','primary')
- open.disabled=quotaLoading||(!s.running&&!s.mail)
+ open.disabled=blocked
  open.onclick=async()=>{
-  if(busy||paused||quotaLoading)return
+  if(paused)return showPanel()
+  if(busy)return note('请等待当前操作完成')
   if(s.running)return editSlot(s,true)
-  busy=true;open.disabled=true
-  try{note(await call('open_tool',{kind:'ag_run',n:s.n}));s.running=true;paintQuota()}
-  catch(e){note(String(e))}
-  finally{busy=false;open.disabled=false}
+  busy=true;s.launching=true;open.disabled=true
+  try{
+   $('slotInfo').textContent='正在检查环境 '+s.n
+   const message=await call('open_tool',{kind:'ag_run',n:s.n})
+   $('slotInfo').textContent=message;note(message);s.running=true
+  }catch(e){$('slotInfo').textContent=String(e);note(String(e))}
+  finally{busy=false;s.launching=false;paintQuota()}
  }
  slotPatchBar(card,s.n)
 }
@@ -1176,24 +1226,28 @@ loadFolders30()
 let pBusy=false
 const pLabel=s=>({patched:'已开启',unpatched:'未开启',mixed:'部分开启',none:'未安装',broken:'需重装 IDE'}[s]||'未知')
 const pClass=s=>s==='patched'?'on':(s==='unpatched'||s==='none')?'off':'mixed'
+function renderPatcher(d,log=false){
+  const data=d&&typeof d==='object'?d:{}
+  $('pstate').textContent=pLabel(data.overall)
+  $('pstate').className='end tag '+pClass(data.overall)
+  $('pEnable').disabled=data.overall==='patched'||data.broken>0
+  $('pDisable').disabled=data.overall==='unpatched'||data.broken>0
+  const host=$('ptargets');host.replaceChildren()
+  for(const t of data.targets||[]){
+    const row=document.createElement('div')
+    const mark=t.state==='patched'?'✓':(t.state==='unpatched'?'○':'!')
+    row.textContent=mark+' '+pLabel(t.state)+' · '+t.path+(t.ineligible!=null?'（特征 '+t.ineligible+'/'+t.inexigible+'）':'')
+    host.append(row)
+  }
+  if(!(data.targets||[]).length)host.textContent='未找到 Antigravity 安装。请先安装 Antigravity CLI 或 IDE。'
+  if(log)$('plog').textContent=data.raw||''
+}
 async function patcherStatus(log=false){
   if(pBusy)return
   pBusy=true
   try{
     const d=await invoke('patcher_status')
-    $('pstate').textContent=pLabel(d.overall)
-    $('pstate').className='end tag '+pClass(d.overall)
-    $('pEnable').disabled=d.overall==='patched'||d.broken>0
-    $('pDisable').disabled=d.overall==='unpatched'||d.broken>0
-    const host=$('ptargets');host.replaceChildren()
-    for(const t of d.targets||[]){
-      const row=document.createElement('div')
-      const mark=t.state==='patched'?'✓':(t.state==='unpatched'?'○':'!')
-      row.textContent=mark+' '+pLabel(t.state)+' · '+t.path+(t.ineligible!=null?'（特征 '+t.ineligible+'/'+t.inexigible+'）':'')
-      host.append(row)
-    }
-    if(!(d.targets||[]).length)host.textContent='未找到 Antigravity 安装。请先安装 Antigravity CLI 或 IDE。'
-    if(log)$('plog').textContent=d.raw||''
+    renderPatcher(d,log)
   }catch(e){$('pstate').textContent='读取失败';$('pstate').className='end tag mixed';$('ptargets').textContent=String(e)}
   finally{pBusy=false}
 }
@@ -1205,9 +1259,12 @@ async function patcherApply(mode){
   $('plog').textContent=''
   try{
     const d=await invoke('patcher_apply',{mode})
-    $('plog').textContent=d.raw||''
-    await patcherStatus(true)
-  }catch(e){$('ptargets').textContent=String(e)}
+    renderPatcher(d,true)
+  }catch(e){
+    $('pstate').textContent='操作失败';$('pstate').className='end tag mixed'
+    $('ptargets').textContent=String(e)
+    $('pEnable').disabled=false;$('pDisable').disabled=false
+  }
   finally{pBusy=false}
 }
 $('pEnable').onclick=()=>patcherApply('patch')
@@ -1217,9 +1274,7 @@ patcherStatus()
 
 // ---- 每个环境（账号）独立的 Antigravity CLI 地区补丁开关 ----
 // 账号 = Docker 卷 aihub-agy-home-{n} 里的 ~/.local/bin/agy，各账号互不影响。
-// 用 var 提升：首次 paintQuota() 在脚本上半段就执行，早于此处初始化。
-var slotPatchState=slotPatchState||{}   // n -> {state,a,b,path,...}
-var slotPatchBusy=slotPatchBusy||false
+// slotPatchState / slotPatchBusy 已在 paintQuota() 之前声明并初始化
 function slotPatchLabel(s){return {patched:'已开启',unpatched:'未开启',mixed:'部分开启',none:'未安装',error:'异常'}[s]||'读取中'}
 async function loadSlotPatch(){
   try{
@@ -1243,7 +1298,7 @@ async function slotPatchToggle(n,mode){
 // 补丁开关挂在 Antigravity 账号卡片上（渲染函数 renderAccount → #slotRows），
 // 环境号 s.n 就是 aihub-agy-home-{n} 卷；Codex/ChatGPT 卡片不带此控件。
 function slotPatchBar(card,n){
-  const s=slotPatchState[n]
+  const s=slotPatchState?.[n]
   const bar=document.createElement('div')
   bar.className='slotPatchRow'
   const tag=document.createElement('span')

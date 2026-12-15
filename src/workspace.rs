@@ -6,7 +6,47 @@ fn settings() -> PathBuf {
     base("LOCALAPPDATA").join("AIHubLite/workspaces.json")
 }
 
-fn validate(path: &str) -> Result<String, String> {
+fn canon_lower(p: &Path) -> String {
+    let resolved = if let Ok(c) = fs::canonicalize(p) {
+        c
+    } else {
+        // Canonicalize the longest existing ancestor so junctions or 8.3 names in base paths resolve.
+        let mut suffix = Vec::new();
+        let mut cur = p.to_path_buf();
+        loop {
+            if let Ok(c) = fs::canonicalize(&cur) {
+                let mut out = c;
+                for seg in suffix.into_iter().rev() {
+                    out.push(seg);
+                }
+                break out;
+            }
+            let Some(name) = cur.file_name().map(|s| s.to_os_string()) else {
+                break p.to_path_buf();
+            };
+            suffix.push(name);
+            if !cur.pop() {
+                break p.to_path_buf();
+            }
+        }
+    };
+    let s = resolved.to_string_lossy();
+    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let clean = if stripped.len() > 3 {
+        stripped.trim_end_matches(['\\', '/'])
+    } else {
+        stripped
+    };
+    clean.to_lowercase()
+}
+
+fn validate_with_bases(
+    path: &str,
+    user_profile: &Path,
+    local_appdata: &Path,
+    appdata: &Path,
+    system_root: &Path,
+) -> Result<String, String> {
     let folder = Path::new(path);
     if !folder.is_dir() {
         return Err("工作目录不存在或不可用，请重新选择或解除挂载".into());
@@ -22,27 +62,48 @@ fn validate(path: &str) -> Result<String, String> {
     {
         return Err("请选择本机项目子目录，暂不支持网络路径、盘符根目录或带逗号的路径".into());
     }
-    let lower = local.to_lowercase();
-    for key in ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "SystemRoot"] {
-        let root = base(key).to_string_lossy().to_lowercase();
-        if Path::new(&root).starts_with(&lower) {
+    let lower = canon_lower(Path::new(local));
+    for env_dir in [user_profile, local_appdata, appdata, system_root] {
+        let root = canon_lower(env_dir);
+        if Path::new(&root).starts_with(Path::new(&lower)) {
             return Err("请仅选择项目子目录，不要选择整个用户目录或系统目录".into());
         }
     }
+    let sys_root = canon_lower(system_root);
+    if Path::new(&lower).starts_with(Path::new(&sys_root)) {
+        return Err("请仅选择项目子目录，不要选择整个用户目录或系统目录".into());
+    }
     for private in [
-        base("LOCALAPPDATA").join("AIHubLite"),
-        base("USERPROFILE").join(".codex"),
-        base("USERPROFILE").join(".ssh"),
+        local_appdata.join("AIHubLite"),
+        local_appdata.join("Microsoft").join("Edge").join("User Data"),
+        user_profile.join(".codex"),
+        user_profile.join(".ssh"),
+        user_profile.join(".aws"),
+        user_profile.join(".kube"),
+        user_profile.join(".gnupg"),
+        user_profile.join(".docker"),
+        user_profile.join(".gemini"),
+        appdata.join("Microsoft").join("Protect"),
     ] {
-        if Path::new(&lower).starts_with(private.to_string_lossy().to_lowercase()) {
+        let priv_lower = canon_lower(&private);
+        if Path::new(&lower).starts_with(Path::new(&priv_lower)) {
             return Err("请不要挂载工作台数据或个人凭据目录".into());
         }
     }
     Ok(local.to_string())
 }
-#[tauri::command]
-pub fn workspaces() -> Result<Value, String> {
-    match fs::read(settings()) {
+
+pub(super) fn validate(path: &str) -> Result<String, String> {
+    validate_with_bases(
+        path,
+        &base("USERPROFILE"),
+        &base("LOCALAPPDATA"),
+        &base("APPDATA"),
+        &base("SystemRoot"),
+    )
+}
+fn workspaces_at(settings_path: &Path) -> Result<Value, String> {
+    match fs::read(settings_path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
         Ok(b) => serde_json::from_slice::<Value>(&b)
             .ok()
@@ -50,6 +111,10 @@ pub fn workspaces() -> Result<Value, String> {
             .ok_or("工作目录设置损坏".into()),
         _ => Err("工作目录设置无法读取".into()),
     }
+}
+#[tauri::command]
+pub fn workspaces() -> Result<Value, String> {
+    workspaces_at(&settings())
 }
 #[tauri::command]
 pub async fn pick_workspace() -> Result<Option<String>, String> {
@@ -61,30 +126,45 @@ pub async fn pick_workspace() -> Result<Option<String>, String> {
             return Ok(None);
         };
         let selected = validate(path.to_str().ok_or("路径无效")?)?;
-        *PICKED.lock().unwrap() = Some(selected.clone());
+        *toolchain::lock_recover(&PICKED) = Some(selected.clone());
         Ok(Some(selected))
     })
     .await
     .map_err(|e| e.to_string())?
 }
-#[tauri::command]
-pub fn save_workspace(
+fn save_workspace_at(
+    settings_path: &Path,
+    picked_slot: &Mutex<Option<String>>,
     slots: Vec<u32>,
     path: Option<String>,
     writable: bool,
+    validator: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Value, String> {
     if slots.is_empty() || slots.iter().any(|n| !(1..=8).contains(n)) {
         return Err("请选择环境".into());
     }
-    let mut picked = PICKED.lock().unwrap();
-    let mut state = workspaces()?;
+    let mut picked = toolchain::lock_recover(picked_slot);
+    let mut state = workspaces_at(settings_path)?;
     if let Some(ref folder) = path {
-        let known = state
-            .as_object()
-            .unwrap()
-            .values()
-            .any(|v| v["path"].as_str() == Some(folder));
-        if (!known && picked.as_ref() != Some(folder)) || validate(folder)? != *folder {
+        if validator(folder)? != *folder {
+            return Err("请重新选择工作目录".into());
+        }
+        let freshly_picked = picked
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(folder));
+        let obj = state.as_object().ok_or("工作目录设置损坏")?;
+        let known = obj.values().any(|v| {
+            v["path"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(folder))
+        });
+        let already_writable = obj.values().any(|v| {
+            v["path"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(folder))
+                && v["writable"] == true
+        });
+        if !freshly_picked && (!known || (writable && !already_writable)) {
             return Err("请重新选择工作目录".into());
         }
     }
@@ -96,14 +176,24 @@ pub fn save_workspace(
             state.as_object_mut().unwrap().remove(&k);
         }
     }
-    let dest = settings();
-    fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
-    let tmp = dest.with_extension("tmp");
+    fs::create_dir_all(settings_path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = settings_path.with_extension(format!("tmp.{}", std::process::id()));
     fs::write(&tmp, state.to_string())
-        .and_then(|_| fs::rename(tmp, dest))
-        .map_err(|e| e.to_string())?;
+        .and_then(|_| fs::rename(&tmp, settings_path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
     *picked = None;
     Ok(state)
+}
+#[tauri::command]
+pub fn save_workspace(
+    slots: Vec<u32>,
+    path: Option<String>,
+    writable: bool,
+) -> Result<Value, String> {
+    save_workspace_at(&settings(), &PICKED, slots, path, writable, &validate)
 }
 pub fn attach(cmd: &mut Command, entry: &Value) -> Result<(), String> {
     if entry.is_null() {
@@ -170,5 +260,128 @@ mod tests {
         fs::remove_dir(path).unwrap();
         assert!(validate("C:\\").is_err());
         assert!(validate(&folder).is_err());
+    }
+
+    #[test]
+    fn validate_blocks_sensitive_and_system_subdirs() {
+        let base_dir = env::temp_dir().join(format!("aihub-ws-sec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base_dir);
+        let user_profile = base_dir.join("User");
+        let local_appdata = user_profile.join("AppData").join("Local");
+        let appdata = user_profile.join("AppData").join("Roaming");
+        let system_root = base_dir.join("Windows");
+
+        let blocked = [
+            local_appdata.join("AIHubLite"),
+            local_appdata.join("AIHubLite").join("profiles"),
+            local_appdata.join("Microsoft").join("Edge").join("User Data"),
+            local_appdata
+                .join("Microsoft")
+                .join("Edge")
+                .join("User Data")
+                .join("Default"),
+            user_profile.join(".codex"),
+            user_profile.join(".ssh"),
+            user_profile.join(".aws"),
+            user_profile.join(".kube"),
+            user_profile.join(".gnupg"),
+            user_profile.join(".docker"),
+            user_profile.join(".gemini"),
+            appdata.join("Microsoft").join("Protect"),
+            system_root.clone(),
+            system_root.join("System32"),
+        ];
+        for p in &blocked {
+            fs::create_dir_all(p).unwrap();
+            let res = validate_with_bases(
+                p.to_str().unwrap(),
+                &user_profile,
+                &local_appdata,
+                &appdata,
+                &system_root,
+            );
+            assert!(res.is_err(), "expected blocked path to fail: {}", p.display());
+        }
+
+        // Ancestor of env dirs must be blocked too.
+        assert!(validate_with_bases(
+            base_dir.to_str().unwrap(),
+            &user_profile,
+            &local_appdata,
+            &appdata,
+            &system_root,
+        )
+        .is_err());
+
+        // Real SystemRoot subdirectory check.
+        let sys32 = base("SystemRoot").join("System32");
+        if sys32.is_dir() {
+            assert!(validate(sys32.to_str().unwrap()).is_err());
+        }
+
+        // Similar-prefix sibling and AIHubWorktrees remain allowed.
+        for ok_dir in [
+            user_profile.join(".aws_project"),
+            local_appdata.join("AIHubWorktrees").join("proj-1"),
+            user_profile.join("Projects").join("demo"),
+        ] {
+            fs::create_dir_all(&ok_dir).unwrap();
+            let res = validate_with_bases(
+                ok_dir.to_str().unwrap(),
+                &user_profile,
+                &local_appdata,
+                &appdata,
+                &system_root,
+            );
+            assert!(res.is_ok(), "expected allowed path to pass: {}", ok_dir.display());
+        }
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn save_workspace_blocks_silent_writable_escalation() {
+        let dir = env::temp_dir().join(format!("aihub-ws-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let proj = dir.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let folder = validate(proj.to_str().unwrap()).unwrap();
+        let cfg = dir.join("workspaces.json");
+        let picked = Mutex::new(None);
+
+        // Unpicked unknown path must be rejected.
+        assert!(save_workspace_at(&cfg, &picked, vec![1], Some(folder.clone()), false, &validate).is_err());
+
+        // Picked path can be saved as readonly.
+        *toolchain::lock_recover(&picked) = Some(folder.clone());
+        let st = save_workspace_at(&cfg, &picked, vec![1], Some(folder.clone()), false, &validate)
+            .unwrap();
+        assert_eq!(st["1"]["writable"], false);
+        assert!(toolchain::lock_recover(&picked).is_none());
+
+        // Escalating known readonly path to writable without re-picking must be rejected.
+        assert!(save_workspace_at(&cfg, &picked, vec![1], Some(folder.clone()), true, &validate).is_err());
+        assert!(save_workspace_at(&cfg, &picked, vec![2], Some(folder.clone()), true, &validate).is_err());
+
+        // Copying readonly setting to another slot without re-picking is allowed.
+        let st2 = save_workspace_at(&cfg, &picked, vec![2], Some(folder.clone()), false, &validate)
+            .unwrap();
+        assert_eq!(st2["2"]["writable"], false);
+
+        // Re-picking allows setting writable: true.
+        *toolchain::lock_recover(&picked) = Some(folder.clone());
+        let st3 = save_workspace_at(&cfg, &picked, vec![1], Some(folder.clone()), true, &validate)
+            .unwrap();
+        assert_eq!(st3["1"]["writable"], true);
+
+        // Once writable: true is established on that path, applying writable: true to another slot or downgrading works.
+        let st4 = save_workspace_at(&cfg, &picked, vec![3], Some(folder.clone()), true, &validate)
+            .unwrap();
+        assert_eq!(st4["3"]["writable"], true);
+        let st5 = save_workspace_at(&cfg, &picked, vec![1], Some(folder.clone()), false, &validate)
+            .unwrap();
+        assert_eq!(st5["1"]["writable"], false);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

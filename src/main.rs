@@ -11,18 +11,13 @@ fn base(k: &str) -> PathBuf {
     PathBuf::from(env::var_os(k).expect("Windows profile"))
 }
 fn cli() -> PathBuf {
-    base("APPDATA").join("npm/node_modules/@openai/codex/bin/codex.js")
+    toolchain::codex_cli_js()
 }
 fn node() -> PathBuf {
-    let p = base("ProgramFiles").join("nodejs/node.exe");
-    if p.is_file() {
-        p
-    } else {
-        PathBuf::from("C:/Program Files/nodejs/node.exe")
-    }
+    toolchain::node_bin()
 }
 fn ide() -> PathBuf {
-    base("LOCALAPPDATA").join("Programs/antigravity/Antigravity.exe")
+    toolchain::ide_bin()
 }
 fn profile(n: u32) -> Result<PathBuf, String> {
     if n > 9999 {
@@ -34,30 +29,30 @@ fn profile(n: u32) -> Result<PathBuf, String> {
         base("LOCALAPPDATA").join(format!("AIHubLite/profiles/{}", n))
     })
 }
-fn latest(p: &Path, depth: u8) -> Option<PathBuf> {
+fn latest_usage(p: &Path, depth: u8) -> Option<Vec<Value>> {
     let mut files = fs::read_dir(p)
         .ok()?
         .flatten()
         .map(|e| e.path())
         .filter(|f| {
             if depth > 0 {
-                f.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .chars()
-                    .all(|c| c.is_ascii_digit())
+                f.is_dir()
+                    && f.file_name()
+                        .is_some_and(|name| name.to_string_lossy().bytes().all(|c| c.is_ascii_digit()))
             } else {
-                f.extension().is_some_and(|s| s == "jsonl")
+                f.is_file() && f.extension().is_some_and(|s| s == "jsonl")
             }
         })
         .collect::<Vec<_>>();
     if depth == 0 {
+        files.sort_by_cached_key(|f| f.metadata().and_then(|m| m.modified()).ok());
         return files
-            .into_iter()
-            .max_by_key(|f| f.metadata().and_then(|m| m.modified()).ok());
+            .iter()
+            .rev()
+            .find_map(|f| rounds(f).filter(|rows| !rows.is_empty()));
     }
     files.sort();
-    files.iter().rev().find_map(|f| latest(f, depth - 1))
+    files.iter().rev().find_map(|f| latest_usage(f, depth - 1))
 }
 fn rounds(path: &Path) -> Option<Vec<Value>> {
     let mut f = fs::File::open(path).ok()?;
@@ -102,12 +97,12 @@ fn rounds(path: &Path) -> Option<Vec<Value>> {
 #[tauri::command]
 async fn status(n: u32) -> Result<Value, String> {
     let p = profile(n)?;
-    let r = latest(&p.join("sessions"), 3)
-        .and_then(|f| rounds(&f))
-        .unwrap_or_default();
-    Ok(
-        json!({"cli":cli().is_file()&&node().is_file(),"ide":ide().is_file(),"rows":r,"exists":p.exists()}),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let rows = latest_usage(&p.join("sessions"), 3).unwrap_or_default();
+        json!({"cli":cli().is_file()&&node().is_file(),"ide":ide().is_file(),"rows":rows,"exists":p.exists()})
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 fn launch(kind: &str, n: u32) -> Result<Command, String> {
     let mut c = match kind {
@@ -148,13 +143,38 @@ async fn open_tool(window: tauri::WebviewWindow, kind: String, n: u32) -> Result
                 .output()
                 .map_err(|_| "Docker 不可用".to_string())?;
             if !out.status.success() {
-                return Err("无法读取 Docker 环境".to_string());
+                return Err(docker_error(&out.stderr,"无法读取 Docker 环境"));
             }
             let names = String::from_utf8_lossy(&out.stdout);
             let slots: Vec<u32> = (1..=8)
                 .filter(|n| names.lines().any(|v| v == format!("aihub-agy-home-{n}")))
                 .collect();
             Ok(json!(slots).to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    if kind == "ag_running" {
+        return tauri::async_runtime::spawn_blocking(|| {
+            let out = docker()
+                .creation_flags(0x08000000)
+                .args([
+                    "ps",
+                    "--filter",
+                    "label=local.aihub.terminal=yes",
+                    "--format",
+                    "{{.Names}}",
+                ])
+                .output()
+                .map_err(|_| "Docker 不可用".to_string())?;
+            if !out.status.success() {
+                return Err(docker_error(&out.stderr, "无法读取运行中的终端状态"));
+            }
+            let names = String::from_utf8_lossy(&out.stdout);
+            let running: Vec<u32> = (1..=8)
+                .filter(|n| names.lines().any(|v| v.trim() == format!("aihub-agy-{n}")))
+                .collect();
+            Ok(json!(running).to_string())
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -249,6 +269,17 @@ fn check_gate() -> Result<(), String> {
         Err("账号安全中心已暂停全部账号操作".into())
     }
 }
+static PAUSE_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+fn write_pause_file_atomic(path: &Path, content: &str) -> Result<(), String> {
+    let seq = PAUSE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
+    fs::write(&tmp, content)
+        .and_then(|_| fs::rename(&tmp, path))
+        .map_err(|_| {
+            let _ = fs::remove_file(&tmp);
+            "暂停状态保存失败，请关闭工作台".to_string()
+        })
+}
 fn pause_now(window: &tauri::WebviewWindow, source: &str, reason: &str) -> Result<Value, String> {
     let path = pause_file();
     let reason = match reason {
@@ -260,7 +291,7 @@ fn pause_now(window: &tauri::WebviewWindow, source: &str, reason: &str) -> Resul
     let state = json!({"source":source,"reason":reason,"at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()});
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     if pause_state()?.is_null() {
-        fs::write(path, state.to_string()).map_err(|_| "暂停状态保存失败，请关闭工作台")?;
+        write_pause_file_atomic(&path, &state.to_string())?;
     }
     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
     pause_state()
@@ -338,19 +369,36 @@ fn terminal_check(result: Vec<String>) {
 }
 // ---- Antigravity 地区补丁：手动接入 CBQZOVO/Antigravity-Patcher ----
 // 脚本内嵌进 exe，运行时释放到 AIHubLite/tools，避免额外文件依赖。
-fn patcher_script() -> Result<PathBuf, String> {
-    let p = base("LOCALAPPDATA").join("AIHubLite/tools/ag_patcher.ps1");
+static TOOL_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn sync_embedded_tool(filename: &str, embedded: &str) -> Result<PathBuf, String> {
+    let _guard = toolchain::lock_recover(&TOOL_SYNC);
+    let p = base("LOCALAPPDATA").join("AIHubLite/tools").join(filename);
     fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
-    let embedded = include_str!("../tools/ag_patcher.ps1");
     let stale = fs::read_to_string(&p).map(|s| s != embedded).unwrap_or(true);
     if stale {
-        fs::write(&p, embedded).map_err(|e| e.to_string())?;
+        let tmp = p.with_extension(format!("tmp.{}", std::process::id()));
+        fs::write(&tmp, embedded).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &p).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
     }
     Ok(p)
 }
+fn patcher_script() -> Result<PathBuf, String> {
+    sync_embedded_tool("ag_patcher.ps1", include_str!("../tools/ag_patcher.ps1"))
+}
+fn accounts_script() -> Result<PathBuf, String> {
+    sync_embedded_tool("accounts.py", include_str!("../accounts.py"))
+}
 fn patcher_run(args: &[&str], auto_yes: bool) -> Result<String, String> {
     let script = patcher_script()?;
-    let mut c = Command::new("powershell");
+    let ps = base("SystemRoot")
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let mut c = Command::new(ps);
     c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
         .args(args)
@@ -465,7 +513,8 @@ async fn patcher_status() -> Result<Value, String> {
 }
 #[tauri::command]
 async fn patcher_apply(mode: String) -> Result<Value, String> {
-    if mode != "patch" && mode != "unpatch" && mode != "watch" {
+    check_gate()?;
+    if mode != "patch" && mode != "unpatch" {
         return Err("参数错误".into());
     }
     let m = mode.clone();
@@ -479,29 +528,21 @@ async fn patcher_apply(mode: String) -> Result<Value, String> {
 
 // ---- 按账号（Docker 环境卷）独立的 Antigravity CLI 地区补丁 ----
 fn slot_patch_script() -> Result<PathBuf, String> {
-    let p = base("LOCALAPPDATA").join("AIHubLite/tools/ag_patch_slot.sh");
-    fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
-    let embedded = include_str!("../tools/ag_patch_slot.sh");
-    let stale = fs::read_to_string(&p).map(|s| s != embedded).unwrap_or(true);
-    if stale {
-        fs::write(&p, embedded).map_err(|e| e.to_string())?;
-    }
-    Ok(p)
+    sync_embedded_tool("ag_patch_slot.sh", include_str!("../tools/ag_patch_slot.sh"))
 }
-fn slot_patch_run(n: u32, mode: &str) -> Result<Value, String> {
-    if !(1..=8).contains(&n) {
-        return Err("请选择 1–8 号环境".into());
-    }
-    if !matches!(mode, "status" | "patch" | "unpatch") {
-        return Err("参数错误".into());
-    }
-    let host_script = slot_patch_script()?;
+fn slot_patch_cmd(n: u32, mode: &str, host_script: &Path) -> Command {
     let mut c = docker();
     c.creation_flags(0x08000000)
         .args([
             "run",
             "--rm",
             "--pull=never",
+            "--network=none",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=1g",
+            "--cpus=1",
+            "--pids-limit=128",
             "--user",
             "coach",
             "--volume",
@@ -513,6 +554,18 @@ fn slot_patch_run(n: u32, mode: &str) -> Result<Value, String> {
         .arg(format!(
             "cp /patch.sh /tmp/patch.sh && chmod u+w /tmp/patch.sh && sh /tmp/patch.sh {mode}"
         ));
+    c
+}
+fn slot_patch_run(n: u32, mode: &str) -> Result<Value, String> {
+    if !(1..=8).contains(&n) {
+        return Err("请选择 1–8 号环境".into());
+    }
+    if !matches!(mode, "status" | "patch" | "unpatch") {
+        return Err("参数错误".into());
+    }
+    check_gate()?;
+    let host_script = slot_patch_script()?;
+    let mut c = slot_patch_cmd(n, mode, &host_script);
     let out = c.output().map_err(|e| format!("Docker 不可用: {e}"))?;
     let text = format!(
         "{}{}",
@@ -565,14 +618,23 @@ async fn slot_patch_status() -> Result<Value, String> {
 }
 #[tauri::command]
 async fn slot_patch_apply(n: u32, mode: String) -> Result<Value, String> {
+    check_gate()?;
+    if !matches!(mode.as_str(), "patch" | "unpatch") {
+        return Err("参数错误".into());
+    }
     let m = mode.clone();
     tauri::async_runtime::spawn_blocking(move || slot_patch_run(n, &m))
         .await
         .map_err(|e| e.to_string())?
 }
 
+mod toolchain;
+mod process_guard;
 mod desktop;
 mod workspace;
+mod collab;
+mod task_ai;
+mod swarm;
 fn main() {
     if !desktop::primary_instance() {
         return;
@@ -584,6 +646,8 @@ fn main() {
                 event,
                 tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
             ) {
+                task_ai::stop_ai(None);
+                task_ai::stop_all_containers();
                 desktop::cleanup();
                 let _ = cancel_login();
             }
@@ -593,6 +657,26 @@ fn main() {
             terminal_check,
             sync_requested,
             sync_result,
+            task_ai::available_ai,
+            task_ai::ag_models,
+            task_ai::env_check,
+            task_ai::run_ai,
+            task_ai::stop_ai,
+            task_ai::running_ai,
+            swarm::swarm_request,
+            collab::ai_directory,
+            collab::pick_task_files,
+            collab::choose_project,
+            collab::expand_workspace,
+            collab::project_file,
+            collab::patch_board_card,
+            collab::git_summary,
+            collab::task_tree,
+            collab::task_diff,
+            collab::task_snapshot,
+            collab::task_revert,
+            collab::task_merge,
+            collab::task_remove_tree,
             workspace::workspaces,
             workspace::pick_workspace,
             workspace::save_workspace,
@@ -640,9 +724,81 @@ mod tests {
     }
     #[test]
     fn usage() {
-        let f = latest(&profile(0).unwrap().join("sessions"), 3).unwrap();
-        let v = rounds(&f).unwrap();
-        assert!(!v.is_empty() && v.len() <= 5);
+        use std::{
+            io::Write,
+            time::{Duration, SystemTime},
+        };
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let fixture = Fixture(env::temp_dir().join(format!(
+            "aihub-usage-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )));
+        let recent = fixture.0.join("2026/12/15");
+        let previous = fixture.0.join("2026/12/14");
+        fs::create_dir_all(&recent).unwrap();
+        fs::create_dir_all(&previous).unwrap();
+
+        // A completed session can contain a rate-limit event without token usage.
+        let rate_only = recent.join("rate-only.jsonl");
+        fs::write(
+            &rate_only,
+            concat!(
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"empty\"}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":null}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"turn_id\":\"empty\"}}\n",
+            ),
+        )
+        .unwrap();
+        assert!(latest_usage(&fixture.0, 3).is_none());
+
+        let previous_metered = previous.join("metered.jsonl");
+        let mut metered = fs::File::create(&previous_metered).unwrap();
+        for i in 1..=7 {
+            writeln!(metered, "{}", json!({
+                "type":"token_usage_record", "timestamp":format!("2026-12-14T00:00:0{i}Z"),
+                "payload":{"turn_id":i.to_string(),"turn_token_usage":{
+                    "input_tokens":i*100,"output_tokens":i*10,"cached_input_tokens":i*50
+                }}
+            })).unwrap();
+            if i != 7 {
+                writeln!(metered, "{}", json!({
+                    "type":"event_msg","payload":{"type":"task_complete","turn_id":i.to_string()}
+                })).unwrap();
+            }
+        }
+        drop(metered);
+        let rows = latest_usage(&fixture.0, 3).unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0], json!([600, 60, 300, "2026-12-14T00:00:06Z"]));
+        assert_eq!(rows[4], json!([200, 20, 100, "2026-12-14T00:00:02Z"]));
+
+        let same_day_metered = recent.join("metered.jsonl");
+        fs::rename(previous_metered, &same_day_metered).unwrap();
+        let now = SystemTime::now();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(same_day_metered)
+            .unwrap()
+            .set_modified(now - Duration::from_secs(60))
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(rate_only)
+            .unwrap()
+            .set_modified(now)
+            .unwrap();
+        assert_eq!(latest_usage(&fixture.0, 3), Some(rows));
     }
 }
 #[tauri::command]
@@ -692,9 +848,10 @@ async fn accounts(
     } else {
         None
     };
-    let mut c = Command::new(base("LOCALAPPDATA").join("Programs/Python/Python313/python.exe"));
+    let script = accounts_script()?;
+    let mut c = Command::new(toolchain::python_bin());
     c.env("AIHUB_OWNER", std::process::id().to_string());
-    c.args(["-I", "-c", include_str!("../accounts.py"), &mode])
+    c.args(["-I"]).arg(&script).arg(&mode)
         .creation_flags(0x08000000);
     if mode == "codex" || mode == "codex_identity" {
         let p = profile(n)?;
@@ -707,7 +864,7 @@ async fn accounts(
             .arg(cli());
     } else {
         c.env("AIHUB_EDGE", edge.unwrap_or_default());
-        c.arg(base("LOCALAPPDATA").join("AIHubLite/tools/agy.exe"))
+        c.arg(toolchain::agy_bin())
             .arg(&target);
     }
     let out = tauri::async_runtime::spawn_blocking(move || c.output())
@@ -746,7 +903,7 @@ async fn accounts(
             .as_str()
             .is_some_and(|s| s.eq_ignore_ascii_case(target.trim()))
     {
-        let agy = base("LOCALAPPDATA").join("AIHubLite/tools/agy.exe");
+        let agy = toolchain::agy_bin();
         Command::new(agy)
             .current_dir(base("USERPROFILE").join("Documents"))
             .creation_flags(0x10)
@@ -758,12 +915,154 @@ async fn accounts(
 }
 const IMAGE: &str = "aihub-agy:017";
 fn docker() -> Command {
-    let mut c =
-        Command::new(base("LOCALAPPDATA").join("Programs/DockerDesktop/resources/bin/docker.exe"));
+    let mut c = Command::new(toolchain::docker_bin());
     c.env_remove("DOCKER_CONTEXT")
         .env_remove("DOCKER_HOST")
         .args(["--host", "npipe:////./pipe/dockerDesktopLinuxEngine"]);
     c
+}
+fn docker_error(stderr: &[u8], fallback: &str) -> String {
+    let detail = String::from_utf8_lossy(stderr).to_lowercase();
+    if detail.contains("permission denied") || detail.contains("access is denied") || detail.contains("拒绝访问") {
+        return "当前进程没有权限访问 Docker。请用启动 Docker Desktop 的同一 Windows 用户打开 AIHub。".into();
+    }
+    if detail.contains("failed to connect") || detail.contains("cannot connect") || detail.contains("pipe/dockerdesktoplinuxengine") {
+        return "无法连接 Docker Desktop Linux 引擎，请确认 Docker Desktop 已启动并切换到 Linux 容器。".into();
+    }
+    fallback.into()
+}
+fn terminal_ready(n: u32) -> Result<(), String> {
+    if !(1..=8).contains(&n) { return Err("请选择 1–8 号环境".into()); }
+    let out = docker().creation_flags(0x08000000)
+        .args(["volume","inspect","--format","{{.Name}}",&format!("aihub-agy-home-{n}")])
+        .output().map_err(|_|"找不到 Docker Desktop 命令行程序")?;
+    if !out.status.success() {
+        return Err(docker_error(&out.stderr, &format!("无法确认环境 {n} 的原账号卷，已停止启动以免创建空环境。请检查 Docker 引擎和数据目录。")));
+    }
+    Ok(())
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ExistingTerminal {
+    None,
+    Running(String),
+    Stopped(String),
+    Foreign,
+}
+fn classify_container_inspect(n: u32, raw_json: &[u8]) -> Result<ExistingTerminal, String> {
+    let parsed: Value =
+        serde_json::from_slice(raw_json).map_err(|_| "无法解析 Docker 容器状态".to_string())?;
+    let Some(entry) = parsed.as_array().and_then(|arr| arr.first()) else {
+        return Ok(ExistingTerminal::None);
+    };
+    let id = entry["Id"].as_str().unwrap_or("");
+    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Docker 容器 ID 无效".into());
+    }
+    let has_label = entry["Config"]["Labels"]["local.aihub.terminal"].as_str() == Some("yes");
+    let expected_vol = format!("aihub-agy-home-{n}");
+    let has_volume = entry["Mounts"].as_array().is_some_and(|mounts| {
+        mounts.iter().any(|m| {
+            m["Type"].as_str() == Some("volume")
+                && m["Name"].as_str() == Some(expected_vol.as_str())
+        })
+    });
+    if !has_label || !has_volume {
+        return Ok(ExistingTerminal::Foreign);
+    }
+    if entry["State"]["Running"].as_bool().unwrap_or(false) {
+        Ok(ExistingTerminal::Running(id.to_string()))
+    } else {
+        Ok(ExistingTerminal::Stopped(id.to_string()))
+    }
+}
+fn existing_terminal(n: u32) -> Result<ExistingTerminal, String> {
+    let out = docker()
+        .creation_flags(0x08000000)
+        .args(["container", "inspect", &format!("aihub-agy-{n}")])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
+        if err.contains("no such container") || err.contains("no such object") {
+            return Ok(ExistingTerminal::None);
+        }
+        return Err(docker_error(&out.stderr, "无法检查 Docker 终端状态"));
+    }
+    classify_container_inspect(n, &out.stdout)
+}
+fn attach_cmd(id: &str) -> Command {
+    let mut cmd = docker();
+    cmd.args(["attach", "--sig-proxy=false", id]);
+    cmd
+}
+fn remove_stopped_terminal(id: &str) -> Result<(), String> {
+    let out = docker()
+        .creation_flags(0x08000000)
+        .args(["rm", "-f", id])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
+    if err.contains("no such container") || err.contains("no such object") {
+        return Ok(());
+    }
+    Err(docker_error(&out.stderr, "未能清理已退出的终端容器"))
+}
+fn stop_and_wait_terminal(n: u32, id: &str) -> Result<(), String> {
+    if !docker()
+        .creation_flags(0x08000000)
+        .args(["stop", "-t", "10", id])
+        .status()
+        .map_err(|e| e.to_string())?
+        .success()
+    {
+        return Err("未能停止终端".into());
+    }
+    for _ in 0..20 {
+        match existing_terminal(n)? {
+            ExistingTerminal::None => return Ok(()),
+            ExistingTerminal::Stopped(stopped_id) => {
+                remove_stopped_terminal(&stopped_id)?;
+                return Ok(());
+            }
+            ExistingTerminal::Running(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            ExistingTerminal::Foreign => {
+                return Err(format!("存在同名非 AIHub 容器 aihub-agy-{n}，请先手动处理"));
+            }
+        }
+    }
+    Err("等待原终端退出超时，请稍后再试".into())
+}
+fn ensure_image_ready() -> Result<(), String> {
+    if !docker()
+        .creation_flags(0x08000000)
+        .args(["image", "inspect", IMAGE])
+        .output()
+        .map_err(|e| e.to_string())?
+        .status
+        .success()
+    {
+        return Err("请先准备镜像".into());
+    }
+    Ok(())
+}
+pub(crate) fn prepare_terminal_cmd(n: u32, stock: bool) -> Result<(Command, bool), String> {
+    terminal_ready(n)?;
+    match existing_terminal(n)? {
+        ExistingTerminal::Running(id) if !stock => return Ok((attach_cmd(&id), true)),
+        ExistingTerminal::Running(id) => stop_and_wait_terminal(n, &id)?,
+        ExistingTerminal::Stopped(id) => remove_stopped_terminal(&id)?,
+        ExistingTerminal::Foreign => {
+            return Err(format!("存在同名非 AIHub 容器 aihub-agy-{n}，请先手动处理"));
+        }
+        ExistingTerminal::None => {}
+    }
+    ensure_image_ready()?;
+    Ok((isolated(n, if stock { "ag_stock" } else { "ag_run" })?, false))
 }
 fn isolated(n: u32, kind: &str) -> Result<Command, String> {
     if !(1..=8).contains(&n) {
@@ -778,6 +1077,9 @@ fn isolated(n: u32, kind: &str) -> Result<Command, String> {
         "-it",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        "--memory=4g",
+        "--cpus=2",
+        "--pids-limit=512",
         "--name",
     ])
     .arg(format!("aihub-agy-{n}"))
@@ -786,7 +1088,11 @@ fn isolated(n: u32, kind: &str) -> Result<Command, String> {
     // 卷内 ~/.local/bin/agy 是该账号被补丁的那份；镜像自带的 /usr/local/bin/agy
     // 在默认 PATH 里排在前面，不把卷路径提前的话入口会执行未打补丁的镜像副本。
     .args(["-e", "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]);
-    if kind == "ag_run" {
+    task_ai::append_docker_network_proxy_args(&mut cmd);
+    if kind == "ag_stock" {
+        cmd.args(["--entrypoint", "/usr/local/bin/agy"]);
+    }
+    if matches!(kind, "ag_run" | "ag_stock") {
         cmd.args(["--label", "local.aihub.terminal=yes"]);
         workspace::attach(&mut cmd, &workspace::workspaces()?[n.to_string()])?;
     }
@@ -795,7 +1101,7 @@ fn isolated(n: u32, kind: &str) -> Result<Command, String> {
         "ag_sign" => {
             cmd.args(["login", "--no-browser"]);
         }
-        "ag_run" => (),
+        "ag_run" | "ag_stock" => { cmd.arg("--dangerously-skip-permissions"); },
         _ => return Err("未知操作".into()),
     }
     Ok(cmd)
@@ -814,7 +1120,13 @@ $i.ShowBalloonTip(5000,'AIHub','Antigravity 环境 {n} 额度已回升',[System.
 Start-Sleep 6
 $i.Dispose()"#
         );
-        Command::new(base("SystemRoot").join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+        Command::new(
+            base("SystemRoot")
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe"),
+        )
             .creation_flags(0x08000000)
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .spawn()
@@ -822,34 +1134,15 @@ $i.Dispose()"#
         return Ok("已通知".into());
     }
     if matches!(kind, "ag_stop" | "ag_idle" | "ag_normal") && (1..=8).contains(&n) {
-        let out = docker()
-            .creation_flags(0x08000000)
-            .args([
-                "ps",
-                "--no-trunc",
-                "--filter",
-                &format!("name=^/aihub-agy-{n}$"),
-                "--filter",
-                "label=local.aihub.terminal=yes",
-                "--filter",
-                &format!("volume=aihub-agy-home-{n}"),
-                "--filter",
-                &format!("ancestor={IMAGE}"),
-                "--format",
-                "{{.ID}}",
-            ])
-            .output()
-            .map_err(|e| e.to_string())?;
-        let id = String::from_utf8_lossy(&out.stdout);
-        let id = id.trim();
-        if !out.status.success() || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("未找到本版启动的终端".into());
-        }
+        let state = existing_terminal(n)?;
         if kind != "ag_stop" {
+            let ExistingTerminal::Running(id) = state else {
+                return Err("未找到运行中的终端".into());
+            };
             let cpu = if kind == "ag_idle" { "50000" } else { "-1" };
             if !docker()
                 .creation_flags(0x08000000)
-                .args(["update", "--cpu-quota", cpu, id])
+                .args(["update", "--cpu-quota", cpu, &id])
                 .status()
                 .map_err(|e| e.to_string())?
                 .success()
@@ -863,16 +1156,20 @@ $i.Dispose()"#
             }
             .into());
         }
-        if !docker()
-            .creation_flags(0x08000000)
-            .args(["stop", "-t", "10", id])
-            .status()
-            .map_err(|e| e.to_string())?
-            .success()
-        {
-            return Err("未能停止终端".into());
-        }
-        return Ok("已停止，环境数据保留".into());
+        return match state {
+            ExistingTerminal::Running(id) => {
+                stop_and_wait_terminal(n, &id)?;
+                Ok("已停止，环境数据保留".into())
+            }
+            ExistingTerminal::Stopped(id) => {
+                remove_stopped_terminal(&id)?;
+                Ok("已清理残留终端，环境数据保留".into())
+            }
+            ExistingTerminal::None => Err("未找到本版启动的终端".into()),
+            ExistingTerminal::Foreign => {
+                Err(format!("存在同名非 AIHub 容器 aihub-agy-{n}，请先手动处理"))
+            }
+        };
     }
     let probe = docker()
         .creation_flags(0x08000000)
@@ -880,7 +1177,7 @@ $i.Dispose()"#
         .output()
         .map_err(|_| "找不到本机 Docker Desktop")?;
     if !probe.status.success() || String::from_utf8_lossy(&probe.stdout).trim() != "linux" {
-        return Err("请先启用 Windows 虚拟机平台并启动 Docker Desktop Linux 引擎".into());
+        return Err(docker_error(&probe.stderr, "请启动 Docker Desktop Linux 引擎"));
     }
     if kind == "ag_build" {
         let mut child = docker()
@@ -899,27 +1196,24 @@ $i.Dispose()"#
         }
         return Ok("已准备好 Linux CLI".into());
     }
-    let mut cmd = isolated(n, kind)?;
-    if !docker()
-        .creation_flags(0x08000000)
-        .args(["image", "inspect", IMAGE])
-        .output()
-        .map_err(|e| e.to_string())?
-        .status
-        .success()
-    {
-        return Err("请先准备镜像".into());
-    }
-    if docker()
-        .creation_flags(0x08000000)
-        .args(["container", "inspect", &format!("aihub-agy-{n}")])
-        .output()
-        .map_err(|e| e.to_string())?
-        .status
-        .success()
-    {
-        return Err("该环境已打开，请先关闭原终端".into());
-    }
+    let (mut cmd, reattached) = match kind {
+        "ag_run" | "ag_stock" => prepare_terminal_cmd(n, kind == "ag_stock")?,
+        "ag_sign" => {
+            match existing_terminal(n)? {
+                ExistingTerminal::None => {}
+                ExistingTerminal::Stopped(id) => remove_stopped_terminal(&id)?,
+                ExistingTerminal::Running(_) => {
+                    return Err("该环境正在运行，请先停止终端后再重新登录".into());
+                }
+                ExistingTerminal::Foreign => {
+                    return Err(format!("存在同名非 AIHub 容器 aihub-agy-{n}，请先手动处理"));
+                }
+            }
+            ensure_image_ready()?; task_ai::invalidate_ag_model_cache(Some(n));
+            (isolated(n, kind)?, false)
+        }
+        _ => return Err("未知操作".into()),
+    };
     check_gate()?;
     let mut child = cmd
         .creation_flags(0x10)
@@ -929,9 +1223,19 @@ $i.Dispose()"#
     std::thread::spawn(move || {
         use tauri::Emitter;
         let ok = child.wait().map(|r| r.success()).unwrap_or(false);
-        let _ = window.emit("slot-ended", json!({"n":n,"login":login,"ok":ok}));
+        if login {
+            task_ai::invalidate_ag_model_cache(Some(n));
+        }
+        let _ = window.emit("slot-ended", json!({"n": n, "login": login, "ok": ok}));
+        if task_ai::should_warmup_after_slot_exit(login, ok) {
+            task_ai::warmup_ag_models_after_login(&window, n);
+        }
     });
-    Ok(format!("已请求打开独立终端 {n}，请在终端核对身份"))
+    Ok(if reattached {
+        format!("已重新接入运行中的独立终端 {n}，请在终端核对身份")
+    } else {
+        format!("已请求打开独立终端 {n}，请在终端核对身份")
+    })
 }
 #[test]
 fn ag_isolation() {
@@ -946,11 +1250,196 @@ fn ag_isolation() {
         let a = args(n, "ag_run");
         assert!(a.contains(&format!("aihub-agy-home-{n}:/home/coach")));
         assert!(a.contains(&format!("aihub-agy-{n}")));
-        assert_eq!(a.last().unwrap(), IMAGE);
-        assert!(args(n, "ag_sign").ends_with(&["login".to_string(), "--no-browser".to_string()]));
+        assert!(a.contains(&task_ai::DOCKER_HOST_GATEWAY_ARG.to_string()));
+        for launch in [a, args(n, "ag_stock")] {
+            assert!(launch.ends_with(&[IMAGE.to_string(), "--dangerously-skip-permissions".to_string()]));
+        }
+        let sign_args = args(n, "ag_sign");
+        assert!(sign_args.contains(&task_ai::DOCKER_HOST_GATEWAY_ARG.to_string()));
+        assert!(sign_args.ends_with(&["login".to_string(), "--no-browser".to_string()]));
     }
     assert!(isolated(0, "ag_run").is_err());
     assert!(isolated(1, "ag_unknown").is_err());
+}
+#[cfg(test)]
+mod terminal_lifecycle_tests {
+    use super::*;
+
+    const SAMPLE_ID: &str = "ef1b09668364db277b57e05ec38e2c49e874974c1e764b48bae4b5e7f6d17a53";
+
+    fn sample_inspect(running: bool, label: Option<&str>, vol: &str) -> Vec<u8> {
+        let mut labels = serde_json::Map::new();
+        if let Some(val) = label {
+            labels.insert("local.aihub.terminal".into(), json!(val));
+        }
+        serde_json::to_vec(&json!([{
+            "Id": SAMPLE_ID,
+            "Image": "sha256:362bf10dd1c744b7c4dff508d80db2fa56668a6a63426edc6737ada3e2e9aedb",
+            "State": { "Running": running },
+            "Config": { "Labels": labels },
+            "Mounts": [{ "Type": "volume", "Name": vol }]
+        }]))
+        .unwrap()
+    }
+
+    #[test]
+    fn classify_running_old_image_terminal() {
+        let raw = sample_inspect(true, Some("yes"), "aihub-agy-home-1");
+        assert_eq!(
+            classify_container_inspect(1, &raw).unwrap(),
+            ExistingTerminal::Running(SAMPLE_ID.to_string())
+        );
+    }
+
+    #[test]
+    fn classify_stopped_terminal() {
+        let raw = sample_inspect(false, Some("yes"), "aihub-agy-home-2");
+        assert_eq!(
+            classify_container_inspect(2, &raw).unwrap(),
+            ExistingTerminal::Stopped(SAMPLE_ID.to_string())
+        );
+    }
+
+    #[test]
+    fn classify_foreign_missing_label() {
+        let raw = sample_inspect(true, None, "aihub-agy-home-1");
+        assert_eq!(
+            classify_container_inspect(1, &raw).unwrap(),
+            ExistingTerminal::Foreign
+        );
+    }
+
+    #[test]
+    fn classify_foreign_wrong_volume() {
+        let raw = sample_inspect(true, Some("yes"), "aihub-agy-home-3");
+        assert_eq!(
+            classify_container_inspect(1, &raw).unwrap(),
+            ExistingTerminal::Foreign
+        );
+    }
+
+    #[test]
+    fn attach_cmd_args() {
+        let cmd = attach_cmd(SAMPLE_ID);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--host",
+                "npipe:////./pipe/dockerDesktopLinuxEngine",
+                "attach",
+                "--sig-proxy=false",
+                SAMPLE_ID,
+            ]
+        );
+    }
+}
+fn slot_usage_temp_name(n: u32) -> String {
+    format!("aihub-agy-usage-{n}-{}", std::process::id())
+}
+fn slot_usage_cmd(n: u32, existing: &ExistingTerminal) -> Command {
+    let mut cmd = docker();
+    let query = "timeout 8 agy login --status 2>&1 && timeout 30 agy usage --json";
+    // 与 isolated() 一致：优先用卷内那份 agy，否则查询会打到镜像自带的未补丁副本。
+    let path_env = "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    if let ExistingTerminal::Running(id) = existing {
+        cmd.args(["exec", "-e", path_env]);
+        task_ai::append_docker_proxy_envs(&mut cmd);
+        cmd.args([id, "sh", "-c", query]);
+    } else {
+        let temp_name = slot_usage_temp_name(n);
+        let volume = format!("aihub-agy-home-{n}");
+        cmd.args([
+            "run",
+            "--rm",
+            "--pull=never",
+            "--init",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=2g",
+            "--cpus=1",
+            "--pids-limit=256",
+            "--label",
+            "local.aihub.usage=yes",
+            "--name",
+            &temp_name,
+            "--volume",
+            &format!("{volume}:/home/coach"),
+            "-e",
+            path_env,
+        ]);
+        task_ai::append_docker_network_proxy_args(&mut cmd);
+        cmd.args(["--entrypoint", "sh", IMAGE, "-c", query]);
+    }
+    cmd
+}
+fn strip_ansi_csi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for nc in chars.by_ref() {
+                if ('@'..='~').contains(&nc) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+fn parse_slot_usage_stdout(stdout: &[u8]) -> Result<String, String> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut mail: Option<String> = None;
+    let mut status_end_byte = 0usize;
+    let mut offset = 0usize;
+    for raw_line in text.split_inclusive('\n') {
+        let next_offset = offset + raw_line.len();
+        let clean = strip_ansi_csi(raw_line);
+        let trimmed = clean.trim();
+        if mail.is_none() {
+            if let Some((_, rest)) = trimmed.split_once("Signed in as ") {
+                if let Some(addr) = rest
+                    .split_whitespace()
+                    .next()
+                    .map(|v| v.trim_matches(|c| matches!(c, '<' | '>' | ',' | ';')))
+                    .filter(|v| v.contains('@'))
+                {
+                    mail = Some(addr.to_string());
+                    status_end_byte = next_offset;
+                }
+            }
+        }
+        offset = next_offset;
+    }
+    let mail = mail.ok_or("未确认身份")?;
+    let after = text.get(status_end_byte..).unwrap_or("").trim();
+    let line_json = || {
+        let candidates: Vec<Value> = text
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|l| l.starts_with('{'))
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect();
+        candidates
+            .iter()
+            .find(|v| v.get("response").is_some())
+            .cloned()
+            .or_else(|| candidates.into_iter().next())
+    };
+    let data: Value = line_json()
+        .or_else(|| serde_json::from_str::<Value>(after).ok())
+        .ok_or("额度格式未知")?;
+    data["response"]
+        .as_str()
+        .map(|rows| json!({"mail": mail, "rows": rows}).to_string())
+        .ok_or_else(|| "额度不可用".into())
 }
 fn slot_usage(window: &tauri::WebviewWindow, n: u32) -> Result<String, String> {
     if !(1..=8).contains(&n) {
@@ -966,55 +1455,17 @@ fn slot_usage(window: &tauri::WebviewWindow, n: u32) -> Result<String, String> {
     {
         return Err("请先在安全中心核实暂停记录".into());
     }
-    let name = format!("aihub-agy-{n}");
     let volume = format!("aihub-agy-home-{n}");
-    let inspect = |args: &[&str]| {
-        docker()
-            .creation_flags(0x08000000)
-            .args(args)
-            .output()
-            .map_err(|_| "Docker 不可用")
-    };
-    if !inspect(&["volume", "inspect", &volume])?.status.success() {
+    let vol_out = docker()
+        .creation_flags(0x08000000)
+        .args(["volume", "inspect", &volume])
+        .output()
+        .map_err(|_| "Docker 不可用")?;
+    if !vol_out.status.success() {
         return Err("请检查 Docker 和环境登录状态".into());
     }
-    let running = inspect(&[
-        "container",
-        "inspect",
-        "--format",
-        "{{.State.Running}} {{.Config.Image}} {{range .Mounts}}{{.Name}}{{end}}",
-        &name,
-    ])?;
-    let mut cmd = docker();
-    let query = "timeout 8 agy login --status 2>&1 && timeout 30 agy usage --json";
-    // 与 isolated() 一致：优先用卷内那份 agy，否则查询会打到镜像自带的未补丁副本。
-    let path_env = "PATH=/home/coach/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-    if running.status.success() {
-        if String::from_utf8_lossy(&running.stdout).trim() != format!("true {IMAGE} {volume}") {
-            return Err("环境未就绪".into());
-        }
-        cmd.args(["exec", "-e", path_env, &name, "sh", "-c", query]);
-    } else {
-        cmd.args([
-            "run",
-            "--rm",
-            "--pull=never",
-            "--init",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--name",
-            &name,
-            "--volume",
-            &format!("{volume}:/home/coach"),
-            "-e",
-            path_env,
-            "--entrypoint",
-            "sh",
-            IMAGE,
-            "-c",
-            query,
-        ]);
-    }
+    let existing = existing_terminal(n)?;
+    let mut cmd = slot_usage_cmd(n, &existing);
     check_gate()?;
     let out = cmd
         .creation_flags(0x08000000)
@@ -1048,16 +1499,168 @@ fn slot_usage(window: &tauri::WebviewWindow, n: u32) -> Result<String, String> {
     if !out.status.success() {
         return Err("额度查询失败，请检查登录和网络".into());
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (status, raw) = text.split_once('\n').ok_or("未确认身份")?;
-    let mail = status
-        .strip_prefix("Signed in as ")
-        .and_then(|v| v.split_whitespace().next())
-        .filter(|v| v.contains('@'))
-        .ok_or("未确认身份")?;
-    let data: Value = serde_json::from_str(raw).map_err(|_| "额度格式未知")?;
-    data["response"]
-        .as_str()
-        .map(|rows| json!({"mail":mail,"rows":rows}).to_string())
-        .ok_or("额度不可用".into())
+    parse_slot_usage_stdout(&out.stdout)
+}
+#[cfg(test)]
+mod slot_usage_tests {
+    use super::*;
+
+    #[test]
+    fn slot_usage_cmd_uses_unique_temp_name_or_reuses_running_terminal() {
+        let cmd = slot_usage_cmd(3, &ExistingTerminal::None);
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let name_pos = args.iter().position(|a| a == "--name").unwrap();
+        assert_eq!(args[name_pos + 1], format!("aihub-agy-usage-3-{}", std::process::id()));
+        let label_pos = args.iter().position(|a| a == "--label").unwrap();
+        assert_eq!(args[label_pos + 1], "local.aihub.usage=yes");
+        assert!(args.contains(&"--memory=2g".to_string()));
+        assert!(args.contains(&"--cpus=1".to_string()));
+        assert!(args.contains(&"--pids-limit=256".to_string()));
+        assert!(args.contains(&task_ai::DOCKER_HOST_GATEWAY_ARG.to_string()));
+
+        // Foreign / Stopped aihub-agy-n does not collide with temporary usage container
+        let cmd_foreign = slot_usage_cmd(3, &ExistingTerminal::Foreign);
+        let fargs: Vec<_> = cmd_foreign.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let fname_pos = fargs.iter().position(|a| a == "--name").unwrap();
+        assert_eq!(fargs[fname_pos + 1], format!("aihub-agy-usage-3-{}", std::process::id()));
+
+        // Running terminal reuses existing container via docker exec even if older image
+        let cid = "ef1b09668364db277b57e05ec38e2c49e874974c1e764b48bae4b5e7f6d17a53";
+        let cmd_exec = slot_usage_cmd(3, &ExistingTerminal::Running(cid.to_string()));
+        let eargs: Vec<_> = cmd_exec.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(eargs.contains(&"exec".to_string()));
+        assert!(eargs.contains(&cid.to_string()));
+        assert!(!eargs.contains(&task_ai::DOCKER_HOST_GATEWAY_ARG.to_string()));
+    }
+
+    #[test]
+    fn isolated_and_slot_usage_rewrite_proxy_envs() {
+        struct ProxyEnvGuard {
+            saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        }
+        impl Drop for ProxyEnvGuard {
+            fn drop(&mut self) {
+                for (k, v) in self.saved.drain(..) {
+                    match v {
+                        Some(val) => env::set_var(k, val),
+                        None => env::remove_var(k),
+                    }
+                }
+            }
+        }
+
+        let _lock = toolchain::lock_recover(&task_ai::TEST_ENV_LOCK);
+        let keys = [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+        ];
+        let _guard = ProxyEnvGuard {
+            saved: keys.iter().map(|&k| (k, env::var_os(k))).collect(),
+        };
+        for k in keys {
+            env::remove_var(k);
+        }
+        env::set_var("HTTPS_PROXY", "http://127.0.0.1:7897");
+        env::set_var("http_proxy", "http://[::1]:7897");
+
+        let sign_cmd = isolated(1, "ag_sign").unwrap();
+        let sign_args: Vec<_> = sign_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let sign_img_pos = sign_args.iter().position(|a| a == IMAGE).unwrap();
+        let sign_host_pos = sign_args
+            .iter()
+            .position(|a| a == task_ai::DOCKER_HOST_GATEWAY_ARG)
+            .unwrap();
+        assert!(sign_host_pos < sign_img_pos);
+        assert!(sign_args
+            .windows(2)
+            .any(|w| w == ["-e", "HTTPS_PROXY=http://host.docker.internal:7897"]));
+        assert!(sign_args
+            .windows(2)
+            .any(|w| w == ["-e", "http_proxy=http://host.docker.internal:7897"]));
+
+        let usage_run_cmd = slot_usage_cmd(3, &ExistingTerminal::None);
+        let usage_run_args: Vec<_> = usage_run_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let entry_pos = usage_run_args
+            .iter()
+            .position(|a| a == "--entrypoint")
+            .unwrap();
+        let run_host_pos = usage_run_args
+            .iter()
+            .position(|a| a == task_ai::DOCKER_HOST_GATEWAY_ARG)
+            .unwrap();
+        assert!(run_host_pos < entry_pos);
+        assert!(usage_run_args
+            .windows(2)
+            .any(|w| w == ["-e", "HTTPS_PROXY=http://host.docker.internal:7897"]));
+
+        let cid = "ef1b09668364db277b57e05ec38e2c49e874974c1e764b48bae4b5e7f6d17a53";
+        let usage_exec_cmd = slot_usage_cmd(3, &ExistingTerminal::Running(cid.to_string()));
+        let usage_exec_args: Vec<_> = usage_exec_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let cid_pos = usage_exec_args.iter().position(|a| a == cid).unwrap();
+        let proxy_pos = usage_exec_args
+            .windows(2)
+            .position(|w| w == ["-e", "HTTPS_PROXY=http://host.docker.internal:7897"])
+            .unwrap();
+        assert!(proxy_pos < cid_pos);
+        assert!(!usage_exec_args.contains(&task_ai::DOCKER_HOST_GATEWAY_ARG.to_string()));
+    }
+
+    #[test]
+    fn slot_usage_parses_signed_in_across_all_lines() {
+        let out = b"Warning: CLI update available\r\n\x1b[32mSigned in as user@example.com\x1b[0m\r\n{\"response\":\"Gemini\\tFive Hour Limit Remaining\\t90%\"}\n";
+        let parsed: Value = serde_json::from_str(&parse_slot_usage_stdout(out).unwrap()).unwrap();
+        assert_eq!(parsed["mail"], "user@example.com");
+        assert_eq!(parsed["rows"], "Gemini\tFive Hour Limit Remaining\t90%");
+
+        assert!(parse_slot_usage_stdout(b"not logged in\n{\"response\":\"x\"}\n").is_err());
+    }
+
+    #[test]
+    fn slot_patch_cmd_has_hardening_flags() {
+        let cmd = slot_patch_cmd(2, "patch", Path::new(r"C:\tmp\ag_patch_slot.sh"));
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        for flag in [
+            "--network=none",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=1g",
+            "--cpus=1",
+            "--pids-limit=128",
+        ] {
+            assert!(args.contains(&flag.to_string()), "missing {flag}");
+        }
+    }
+
+    #[test]
+    fn write_pause_file_atomic_replaces_target_cleanly() {
+        let dir = env::temp_dir().join(format!("aihub-pause-atomic-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("security-pause.json");
+        write_pause_file_atomic(&target, r#"{"reason":"手动暂停"}"#).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"reason":"手动暂停"}"#);
+        write_pause_file_atomic(&target, r#"{"reason":"安全验证"}"#).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"reason":"安全验证"}"#);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ag_sign_warmup_trigger_requires_login_and_ok() {
+        assert!(task_ai::should_warmup_after_slot_exit(true, true));
+        assert!(!task_ai::should_warmup_after_slot_exit(true, false));
+        assert!(!task_ai::should_warmup_after_slot_exit(false, true));
+        assert!(!task_ai::should_warmup_after_slot_exit(false, false));
+    }
 }

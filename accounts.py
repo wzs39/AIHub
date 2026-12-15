@@ -69,7 +69,7 @@ def guard_pending():
     ensure_active()
     marker=Path(os.environ['LOCALAPPDATA'])/'AIHubLite/security-pause.json'
     if marker.exists():
-        record=json.loads(marker.read_text(encoding='utf8'))
+        record=json.loads(marker.read_text(encoding="utf-8"))
         if (record.get('source'),record.get('reason'))!=('Antigravity','身份不符'):raise RuntimeError('paused')
 def run(*args,timeout=22):
     guard_pending()
@@ -135,7 +135,7 @@ def scoped(mode,exe,target,profile):
     cli_path=target
     if mode=='codex':target=os.getenv('AIHUB_EXPECTED','')
     if mode=='holds':
-        return dict(items=[json.loads(p.read_text(encoding='utf8')) for p in hold_dir().glob('*.json')])
+        return dict(items=[json.loads(p.read_text(encoding="utf-8")) for p in hold_dir().glob('*.json')])
     if mode=='release':
         if profile not in ('Antigravity','ChatGPT','Codex'):raise ValueError()
         hold_path(profile,target).unlink(missing_ok=True)
@@ -144,7 +144,7 @@ def scoped(mode,exe,target,profile):
     target=target.strip().lower()
     path=hold_path(provider,target)
     if provider and target and path.exists():
-        return dict(hold=json.loads(path.read_text(encoding='utf8')))
+        return dict(hold=json.loads(path.read_text(encoding="utf-8")))
     if mode=='codex':data=codex(exe,cli_path)
     elif mode=='chat_live':data=cdp_quota(profile)
     else:data=google(exe,mode,target,profile)
@@ -153,7 +153,7 @@ def scoped(mode,exe,target,profile):
         hold=dict(provider=provider,target=target,actual=actual,at=int(time.time()))
         path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix('.'+str(os.getpid())+'.tmp')
-        tmp.write_text(json.dumps(hold),encoding='utf8')
+        tmp.write_text(json.dumps(hold),encoding="utf-8")
         tmp.replace(path)
         return dict(hold=hold)
     return data
@@ -242,8 +242,16 @@ def _http_json(url,timeout=4):
     with urllib.request.urlopen(url,timeout=timeout) as r:
         return json.loads(r.read().decode('utf-8','replace'))
 
+def _validate_cdp_ws_url(ws_url):
+    from urllib.parse import urlparse
+    parsed=urlparse(ws_url or '')
+    if parsed.scheme not in ('ws','wss') or parsed.hostname not in ('127.0.0.1','localhost'):
+        raise ValueError('cdp-host')
+    return ws_url
+
 def _cdp_connect(ws_url):
     import websocket
+    _validate_cdp_ws_url(ws_url)
     return websocket.create_connection(ws_url,timeout=6,suppress_origin=True)
 
 def _ws_cmd(ws,mid,method,params=None,wait=True):
@@ -258,18 +266,19 @@ def _ws_cmd(ws,mid,method,params=None,wait=True):
 
 def _parse_usage_text(text):
     rows=[]
-    # 抓形如 "5 小时剩余 70%" / "5-hour limit 70%" / "Weekly 40%" 的片段
-    for m in re.finditer(r'([^\n]{0,60}?)\s*(\d{1,3})\s*%',text):
-        ctx=m.group(1).strip();pct=int(m.group(2))
-        if pct>100 or not ctx:continue
-        low=ctx.lower()
-        if 'hour' in low or '小时' in ctx or '5h' in low:win='5 小时'
-        elif 'week' in low or '周' in ctx or '每周' in ctx:win='每周'
-        elif 'day' in low or '天' in ctx:win='每天'
-        else:
-            if not any(k in low for k in ('limit','usage','remain','额度','用量','剩余')):continue
-            win='窗口'
-        if any(x in ctx for x in ('used','已用')):continue
+    # 抓形如 "5 小时剩余 70%" / "5-hour limit: 80% used" / "Weekly limit: 40% remaining" 的片段
+    for m in re.finditer(r'([^\n]{0,60}?)\s*(\d{1,3})\s*%([^\n]{0,30})',text):
+        ctx=m.group(1).strip();pct=int(m.group(2));tail=m.group(3).strip()
+        combined=(ctx+' '+tail).strip()
+        low=combined.lower()
+        if pct>100 or not combined:continue
+        if not any(k in low for k in ('limit','usage','remain','used','quota','额度','用量','剩余','已用')):continue
+        if 'hour' in low or '小时' in combined or '5h' in low:win='5 小时'
+        elif 'week' in low or '周' in combined or '每周' in combined or '本周' in combined:win='每周'
+        elif 'day' in low or '天' in combined:win='每天'
+        else:win='窗口'
+        is_used=('used' in low or '已用' in combined) and not ('remain' in low or '剩余' in combined)
+        if is_used:pct=max(0,100-pct)
         rows.append(['ChatGPT',win,pct,''])
     # 去重同窗口取最大（页面常把标题也带百分比）
     seen={}
@@ -279,15 +288,17 @@ def _parse_usage_text(text):
 
 def cdp_quota(profile=''):
     import websocket
-    edge,_=edge_info()
+    edge,profiles=edge_info()
     root,prof,is_hub=_profile_root(profile)
+    if not is_hub and profile not in profiles:
+        return dict(error='profile')
     if is_hub:root.mkdir(parents=True,exist_ok=True)
     port_file=root/'DevToolsActivePort'
     # 复用已开启的调试实例；陈旧端口（上次进程已退出）必须清理后重启
     port=None
     if port_file.is_file():
         try:
-            cand=int(port_file.read_text().splitlines()[0])
+            cand=int(port_file.read_text(encoding="utf-8").splitlines()[0])
             _http_json('http://127.0.0.1:%d/json/version'%cand,timeout=2)
             port=cand
         except Exception:
@@ -305,14 +316,15 @@ def cdp_quota(profile=''):
         for _ in range(60):
             if port_file.is_file():
                 try:
-                    lines=port_file.read_text().splitlines()
+                    lines=port_file.read_text(encoding="utf-8").splitlines()
                     if lines and lines[0].strip().isdigit():port=int(lines[0]);break
                 except Exception:pass
             time.sleep(0.25)
     if not port:raise ValueError('cdp-port')
+    browser_ws=None
     try:
         ver=_http_json('http://127.0.0.1:%d/json/version'%port)
-        browser_ws=ver['webSocketDebuggerUrl']
+        browser_ws=_validate_cdp_ws_url(ver['webSocketDebuggerUrl'])
         bw=_cdp_connect(browser_ws)
         tgt=_ws_cmd(bw,1,'Target.createTarget',dict(url=os.getenv('AIHUB_USAGE_URL',CHATGPT_USAGE_URL)))
         _ws_cmd(bw,2,'Target.activateTarget',dict(targetId=tgt['targetId']),wait=False)
@@ -341,13 +353,24 @@ def cdp_quota(profile=''):
         return dict(email=email,rows=rows)
     finally:
         if proc and proc.poll() is None:
-            sp.run(['C:/Windows/System32/taskkill.exe','/T','/F','/PID',str(proc.pid)],
-                   capture_output=True,creationflags=sp.CREATE_NO_WINDOW)
+            if browser_ws:
+                try:
+                    cb=_cdp_connect(browser_ws)
+                    _ws_cmd(cb,99,'Browser.close',wait=False)
+                    cb.close()
+                    proc.wait(timeout=3)
+                except Exception:pass
+            if proc.poll() is None:
+                taskkill=os.path.join(os.environ.get("SystemRoot",r"C:\Windows"),"System32","taskkill.exe")
+                sp.run([taskkill,'/T','/F','/PID',str(proc.pid)],
+                       capture_output=True,creationflags=sp.CREATE_NO_WINDOW)
 
 def codex(node,cli,identity_only=False):
     p=sp.Popen([node,cli,'app-server'],stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,creationflags=sp.CREATE_NO_WINDOW)
     def end():
-        if p.poll() is None:run('C:/Windows/System32/taskkill.exe','/T','/F','/PID',str(p.pid))
+        if p.poll() is None:
+            sp.run(['C:/Windows/System32/taskkill.exe','/T','/F','/PID',str(p.pid)],
+                   capture_output=True,creationflags=sp.CREATE_NO_WINDOW)
     watch=threading.Timer(25,end);watch.start()
     def rpc(i,method,params):
         guard_pending()
@@ -381,7 +404,20 @@ def codex(node,cli,identity_only=False):
         try:p.wait(2)
         except sp.TimeoutExpired:end()
 
+def _log_error(mode,exc):
+    try:
+        local=os.environ.get('LOCALAPPDATA','')
+        if not local:return
+        log_file=Path(local)/'AIHubLite'/'logs'/'accounts.log'
+        log_file.parent.mkdir(parents=True,exist_ok=True)
+        detail=re.sub(r'(?i)(cookie|token|bearer|authorization)\s*[:=]\s*\S+',r'\1=<redacted>',' '.join(str(exc).split()))[:240]
+        ts=time.strftime('%Y-%m-%dT%H:%M:%S')
+        with log_file.open('a',encoding='utf-8') as fh:
+            fh.write(f'{ts} mode={mode} {type(exc).__name__}: {detail}\n')
+    except Exception:pass
+
 if __name__=='__main__':
+    mode=''
     try:
         mode,exe,arg=sys.argv[1:]
         print(json.dumps(dispatch(mode,exe,arg)))
@@ -389,6 +425,7 @@ if __name__=='__main__':
     except InProgress:print(json.dumps({'error':'busy'}))
     except SecurityStop as e:print(json.dumps({'pause':str(e)}))
     except Exception as e:
+        _log_error(mode,e)
         try:check_notice(str(e))
         except SecurityStop as signal:print(json.dumps({'pause':str(signal)}))
         else:print(json.dumps({'error':'unavailable'}))

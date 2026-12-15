@@ -32,13 +32,21 @@ $('prefs29').onclick=()=>$('settings29').showModal()
 $('done29').onclick=()=>$('settings29').close()
 $('backup29').onclick=()=>{backup();$('result29').textContent='已备份'}
 $('restore29').onclick=()=>{
- const item=copies[+$('copies29').value]
+ const raw=$('copies29').value,idx=raw===''?-1:Number(raw)
+ const item=Number.isInteger(idx)&&idx>=0?copies[idx]:null
  if(!item||!confirm('恢复所选偏好？重启后生效。'))return
+ const selectedTime=item.time,selectedValues={...(item.values||{})}
  backup()
  for(const key of keys29){
-  const value=item.values[key]
+  const value=selectedValues[key]
   if(value==null)db.removeItem(key)
   else db[key]=value
+ }
+ const nextIdx=copies.indexOf(item)
+ if(nextIdx>=0)$('copies29').value=String(nextIdx)
+ else{
+  const byTime=copies.findIndex(v=>v.time===selectedTime)
+  if(byTime>=0)$('copies29').value=String(byTime)
  }
  $('result29').textContent='已保存，重启 AIHub 后生效'
 }
@@ -71,8 +79,18 @@ function info(c){
 }
 function cols(){return innerWidth<=665?1:innerWidth<1180?2:innerWidth<1560?3:4}
 function ranked(a,b){
- const ma=meta[a.dataset.card],mb=meta[b.dataset.card]
- return Number(!!mb.pin)-Number(!!ma.pin)||(a.metrics[db.sort29]-b.metrics[db.sort29])||((ma.order||0)-(mb.order||0))
+ const ma=meta[a.dataset.card]||{},mb=meta[b.dataset.card]||{}
+ const pinDiff=Number(!!mb.pin)-Number(!!ma.pin)
+ if(pinDiff)return pinDiff
+ const sortKey=db.sort29||'manual'
+ if(sortKey!=='manual'){
+  const va=a.metrics?.[sortKey],vb=b.metrics?.[sortKey]
+  const fa=Number.isFinite(va),fb=Number.isFinite(vb)
+  if(fa&&fb){const diff=va-vb;if(diff)return diff}
+  else if(fa!==fb)return fa?-1:1
+ }
+ const oa=Number.isFinite(ma.order)?ma.order:0,ob=Number.isFinite(mb.order)?mb.order:0
+ return oa-ob
 }
 
 function switchTab(key){
@@ -113,7 +131,8 @@ function apply(){
 function save(){db.cards23=JSON.stringify(meta);groups();apply()}
 groups()
 switchTab(['a','g','h','l'].includes(db.view24)?db.view24:'a')
-window.addEventListener('resize',apply)
+let resizeTimer29,organizeQueued=false
+window.addEventListener('resize',()=>{clearTimeout(resizeTimer29);resizeTimer29=setTimeout(apply,80)})
 window.showNewGem=profile=>{
  switchTab('g')
  const list=[...document.querySelectorAll('#gemGrid [data-card]')].sort((a,b)=>a.style.order-b.style.order)
@@ -144,7 +163,7 @@ window.organize=(card,key,lookup)=>{
   list.splice(list.indexOf(src),1);list.splice(pos,0,src);meta[src].pin=m.pin
   list.forEach((v,i)=>meta[v].order=i);save()
  }
- queueMicrotask(apply)
+ if(!organizeQueued){organizeQueued=true;queueMicrotask(()=>{organizeQueued=false;apply()})}
 }
 function theme(){document.body.classList.toggle('night',db.night==='1');$('theme23').textContent=db.night==='1'?'浅色':'深色'}
 theme()
@@ -187,7 +206,9 @@ function select(n){
  if(!dlg.open)dlg.showModal()
  for(const [id,p] of tabs){p.div.hidden=id!==n&&(!split||id!==peer);p.div.classList.toggle('active29',id===n);p.btn.classList.toggle('primary',id===n)}
  $('tip23').hidden=tabs.size>0
+ $('stockRetry').hidden=!tabs.get(n)?.ended
  $('end23').disabled=!tabs.size
+ $('end23').textContent=tabs.get(n)?.ended?'关闭记录':'停止当前'
  const p=tabs.get(n)
  if(p){p.fit.fit();p.term.refresh(0,p.term.rows-1);p.term.focus()}
 }
@@ -195,10 +216,13 @@ $('term23').onclick=()=>select(current)
 $('back23').onclick=()=>dlg.close()
 $('end23').onclick=async()=>{
  const n=current
+ if(tabs.get(n)?.ended)return tabs.get(n).close()
  if(!n||!confirm('停止环境 '+n+' 的终端？未保存的工作可能丢失。'))return
  try{await api.invoke('open_tool',{kind:'ag_stop',n})}catch(e){tabs.get(n)?.term.writeln(String(e))}
 }
-window.openPane=async n=>{
+$('stockRetry').onclick=()=>{if(tabs.get(current)?.ended)window.openPane(current,true).catch(fail)}
+window.openPane=async (n,stock=false)=>{
+ if(tabs.get(n)?.ended)tabs.get(n).close()
  if(tabs.has(n))return select(n)
  const div=document.createElement('div');$('panes23').append(div)
  if(!dlg.open)dlg.showModal()
@@ -211,7 +235,7 @@ window.openPane=async n=>{
  const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(div)
  const btn=button($('tab23'),'环境 '+n,()=>select(n))
  const output=new api.Channel()
- tabs.set(n,{term,fit,div,btn,output});select(n)
+ tabs.set(n,{term,fit,div,btn,output,close});select(n)
  div.addEventListener('pointerdown',()=>{
   if(current!==n){peer=current;current=n;for(const [id,p] of tabs){p.div.classList.toggle('active29',id===n);p.btn.classList.toggle('primary',id===n)}}
  })
@@ -221,7 +245,17 @@ window.openPane=async n=>{
   if(current===n)current=tabs.keys().next().value
   if(dlg.open)select(current)
  }
- output.onmessage=bytes=>{if(bytes===null){close();return}term.write(new Uint8Array(bytes))}
+ output.onmessage=bytes=>{
+  if(bytes!==null){term.write(new Uint8Array(bytes));return}
+  const pane=tabs.get(n)
+  if(!pane)return
+  pane.ended=true
+  observer.disconnect()
+  btn.textContent='环境 '+n+' · 已退出'
+  term.options.disableStdin=true
+  term.writeln('\r\n[终端已退出，以上为最后输出。返回账号后可重新打开。]')
+  if(current===n){$('end23').textContent='关闭记录';$('stockRetry').hidden=false}
+ }
  try{
   if(n===0){
    term.write('AIHub terminal test\r\n\x1b[38;2;38;62;54mContrast\x1b[0m',()=>setTimeout(()=>{
@@ -230,9 +264,9 @@ window.openPane=async n=>{
    },450))
    return
   }
-  await api.invoke('pane_start',{n,cols:term.cols,rows:term.rows,output})
-  if(!tabs.has(n))return
-  const io=(data,thisCols=0,rows=0)=>api.invoke('pane_io',{n,data,thisCols,rows}).catch(fail)
+  await api.invoke('pane_start',{n,cols:term.cols,rows:term.rows,output,stock})
+  if(!tabs.has(n)||tabs.get(n).ended)return
+  const io=(data,thisCols=0,rows=0)=>!tabs.get(n)?.ended&&api.invoke('pane_io',{n,data,thisCols,rows}).catch(fail)
   term.onData(data=>io(data));term.onResize(({cols,rows})=>io('',cols,rows));observer.observe(div)
  }catch(e){close();$('tip23').hidden=false;$('tip23').textContent=String(e)}
 }

@@ -1,4 +1,4 @@
-param([switch]$Rollback)
+param([switch]$Rollback,[switch]$DebugBuild)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $dist=Join-Path $PSScriptRoot 'dist'
@@ -11,11 +11,12 @@ if($Rollback){
  [IO.File]::Replace($backup,$exe,(Join-Path $dist 'AIHub.reverted.exe'))
  return
 }
-cargo build --locked
+$profile = if($DebugBuild){'debug'}else{'release'}
+if($DebugBuild){cargo build --locked}else{cargo build --release --locked}
 if($LASTEXITCODE){throw 'Build failed; installed application unchanged.'}
 $target=(cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
 $stage=Join-Path $dist 'AIHub.stage.exe'
-Copy-Item -LiteralPath (Join-Path $target 'debug/aihub-lite.exe') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $target "$profile/aihub-lite.exe") -Destination $stage
 if(Test-Path $exe){[IO.File]::Replace($stage,$exe,$backup)}
 else{[IO.File]::Move($stage,$exe)}
 Write-Output $exe
